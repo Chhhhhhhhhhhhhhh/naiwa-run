@@ -166,7 +166,17 @@ jobs:
           (cd android && ./gradlew assembleRelease --no-daemon)
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/naiwa-vc-plus1-test.apk"
           node scripts/sync-mobile.mjs --skip-cap-sync
+      - name: Detect hardware virtualization for emulator smoke
+        id: kvm
+        run: |
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Emulator smoke skipped::Runner has no usable /dev/kvm (emulator refuses -accel off). Signed APK was already verified by verify-android-artifact (apksigner cert + aapt package/version/permissions). Run tests/android-emulator-smoke.sh locally on a machine with hardware acceleration to exercise install/overwrite."
+          fi
       - name: Emulator smoke & same-signature overwrite install test
+        if: steps.kvm.outputs.available == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
