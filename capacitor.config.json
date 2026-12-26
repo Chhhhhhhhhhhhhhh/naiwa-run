@@ -1,0 +1,9 @@
+{
+  "appId": "com.naiwa.run",
+  "appName": "奶娃快跑",
+  "webDir": "mobile-dist",
+  "backgroundColor": "#173632",
+  "server": {
+    "androidScheme": "https"
+  }
+}

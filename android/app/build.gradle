@@ -1,0 +1,105 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "com.naiwa.run"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.naiwa.run"
+        minSdkVersion rootProject.ext.minSdkVersion
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// NAIWA_PATCH_BEGIN
+def naiwaVerFile = new File(rootDir.parentFile, "version.json")
+def naiwaVerJson = [:]
+if (naiwaVerFile.exists()) {
+    try {
+        naiwaVerJson = new groovy.json.JsonSlurper().parse(naiwaVerFile, "UTF-8")
+    } catch (Exception ignored) {
+        naiwaVerJson = [:]
+    }
+}
+def naiwaVersionCode = (naiwaVerJson.versionCode != null ? (naiwaVerJson.versionCode as int) : 1007000) + (0)
+def naiwaVersionName = (naiwaVerJson.version != null ? naiwaVerJson.version.toString() : "1.7.0")
+def naiwaKeystoreEnv = System.getenv("NAIWA_KEYSTORE_FILE")
+android {
+    namespace "com.naiwa.run"
+    defaultConfig {
+        applicationId "com.naiwa.run"
+        versionCode naiwaVersionCode
+        versionName naiwaVersionName
+        targetSdkVersion rootProject.ext.targetSdkVersion
+    }
+    signingConfigs {
+        release {
+            storeFile file(naiwaKeystoreEnv ?: "unused.jks")
+            storePassword System.getenv("NAIWA_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("NAIWA_KEY_ALIAS")
+            keyPassword System.getenv("NAIWA_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv("NAIWA_KEYSTORE_FILE")) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+if (project.tasks.findByName("naiwaVerifyReleaseSigning") == null) {
+    project.tasks.create("naiwaVerifyReleaseSigning") {
+        doLast {
+            if (!System.getenv("NAIWA_KEYSTORE_FILE")) {
+                throw new GradleException("Missing release signing env for NaiwaRun")
+            }
+        }
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn "naiwaVerifyReleaseSigning"
+}
+// NAIWA_PATCH_END
