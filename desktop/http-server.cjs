@@ -73,6 +73,13 @@ async function startStaticServer({ rootDir } = {}) {
 
   const root = path.resolve(rootDir);
   const rootPrefix = root.endsWith(path.sep) ? root : root + path.sep;
+  let realRoot = root;
+  try {
+    realRoot = await fs.promises.realpath(root);
+  } catch {
+    realRoot = root;
+  }
+  const realRootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const sockets = new Set();
   let closePromise = null;
 
@@ -131,9 +138,22 @@ async function startStaticServer({ rootDir } = {}) {
       return;
     }
 
+    let realTarget;
+    try {
+      realTarget = await fs.promises.realpath(resolved);
+    } catch {
+      sendEmpty(res, 404);
+      return;
+    }
+    // Both realRoot and realTarget come from realpath (consistent casing / long names on Windows).
+    if (realTarget !== realRoot && !realTarget.startsWith(realRootPrefix)) {
+      sendEmpty(res, 403);
+      return;
+    }
+
     let stat;
     try {
-      stat = await fs.promises.stat(resolved);
+      stat = await fs.promises.stat(realTarget);
     } catch {
       sendEmpty(res, 404);
       return;
@@ -177,7 +197,7 @@ async function startStaticServer({ rootDir } = {}) {
       return;
     }
 
-    const stream = fs.createReadStream(resolved, status === 206 ? { start, end } : undefined);
+    const stream = fs.createReadStream(realTarget, status === 206 ? { start, end } : undefined);
     res.on('close', () => {
       stream.destroy();
     });

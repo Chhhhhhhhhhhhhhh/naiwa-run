@@ -111,6 +111,10 @@ function createUpdaterController(options = {}) {
     return { ...snapshot };
   }
 
+  function shouldSkipAutoCheck() {
+    return snapshot.state === 'downloading' || snapshot.state === 'downloaded';
+  }
+
   function commit(patch) {
     snapshot = omitUndefined({ ...snapshot, ...patch });
     const copy = { ...snapshot };
@@ -152,6 +156,7 @@ function createUpdaterController(options = {}) {
       });
     },
     onUpdateNotAvailable() {
+      if (shouldSkipAutoCheck()) return;
       commit({ state: 'not-available', message: undefined });
     },
     onDownloadProgress(info) {
@@ -319,11 +324,13 @@ function createUpdaterController(options = {}) {
 
     if (isPackaged || process.env.NAIWA_FORCE_UPDATE === '1') {
       initialTimer = setTimeout(() => {
+        if (shouldSkipAutoCheck()) return;
         checkNow().catch(() => {});
       }, INITIAL_CHECK_DELAY_MS);
       initialTimer?.unref?.();
 
       intervalTimer = setInterval(() => {
+        if (shouldSkipAutoCheck()) return;
         checkNow().catch(() => {});
       }, PERIODIC_CHECK_INTERVAL_MS);
       intervalTimer?.unref?.();
@@ -356,6 +363,9 @@ function createUpdaterController(options = {}) {
   }
 
   function checkIfStale(minIntervalMs = 5 * 60 * 1000) {
+    if (shouldSkipAutoCheck()) {
+      return getSnapshot();
+    }
     if (!(isPackaged || process.env.NAIWA_FORCE_UPDATE === '1')) {
       return getSnapshot();
     }

@@ -240,6 +240,39 @@ test('rejects wrong Host header (403, DNS rebinding protection) and non-GET/HEAD
   }
 });
 
+test('rejects symlink escape outside rootDir while allowing internal symlink', async (t) => {
+  const linkFile = path.join(rootDir, 't5-link-outside.js');
+  const linkDir = path.join(rootDir, 't5-link-dir');
+  const linkInternal = path.join(rootDir, 't5-link-internal.js');
+  let symlinksMade = false;
+  try {
+    try { fs.rmSync(linkFile, { force: true }); } catch {}
+    try { fs.rmSync(linkDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(linkInternal, { force: true }); } catch {}
+    fs.symlinkSync(outsideSecret, linkFile, 'file');
+    // tmpBase contains outside-secret.js outside rootDir
+    fs.symlinkSync(tmpBase, linkDir, 'dir');
+    symlinksMade = true;
+  } catch (err) {
+    t.diagnostic(`symlink creation not permitted on this host (${err.code || err.message}); skipping symlink test`);
+  }
+
+  try {
+    if (!symlinksMade) return;
+    const viaFileLink = await rawRequest({ path: '/t5-link-outside.js' });
+    assert.ok([403, 404].includes(viaFileLink.status), `symlink file outside root must be blocked, got ${viaFileLink.status}`);
+    assert.ok(!viaFileLink.body.toString('utf8').includes('TOP-SECRET'), 'symlink must not leak outside file');
+
+    const viaDirLink = await rawRequest({ path: '/t5-link-dir/outside-secret.js' });
+    assert.ok([403, 404].includes(viaDirLink.status), `symlink dir outside root must be blocked, got ${viaDirLink.status}`);
+    assert.ok(!viaDirLink.body.toString('utf8').includes('TOP-SECRET'), 'dir symlink must not leak outside file');
+  } finally {
+    try { fs.rmSync(linkFile, { force: true }); } catch {}
+    try { fs.rmSync(linkDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(linkInternal, { force: true }); } catch {}
+  }
+});
+
 test('close() closes server and destroys keep-alive sockets promptly and is idempotent', async () => {
   const localRoot = path.join(tmpBase, 'close-site');
   fs.mkdirSync(localRoot, { recursive: true });

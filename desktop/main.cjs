@@ -111,9 +111,13 @@ function flushRendererState() {
   try {
     if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve();
     const code = `(() => {
-      try { if (window.ShopSys && typeof window.ShopSys.flushSave === 'function') window.ShopSys.flushSave(); } catch (e) {}
+      try { if (typeof ShopSys !== 'undefined' && ShopSys.flushSave) ShopSys.flushSave(); } catch (e) {}
       try {
-        if (typeof AchievementSys !== 'undefined' && typeof AchievementSys.saveNow === 'function') AchievementSys.saveNow();
+        if (typeof AchievementSys !== 'undefined' && AchievementSys.flushSave) {
+          AchievementSys.flushSave();
+        } else if (typeof AchievementSys !== 'undefined' && AchievementSys.saveNow) {
+          AchievementSys.saveNow();
+        }
       } catch (e) {}
       try { window.dispatchEvent(new Event('pagehide')); } catch (e) {}
       return true;
@@ -122,6 +126,29 @@ function flushRendererState() {
   } catch {
     return Promise.resolve();
   }
+}
+
+function withTimeout(promise, ms, fallbackValue) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallbackValue),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), ms);
+    }),
+  ]).then(
+    (value) => {
+      if (timer !== null) clearTimeout(timer);
+      return value;
+    },
+    (err) => {
+      if (timer !== null) clearTimeout(timer);
+      throw err;
+    },
+  );
+}
+
+function flushWithTimeout(ms = 1500) {
+  return withTimeout(flushRendererState(), ms, undefined).catch(() => {});
 }
 
 function registerIpcHandlers(controller) {
@@ -152,9 +179,12 @@ function registerIpcHandlers(controller) {
     return controller.downloadUpdate();
   });
 
-  ipcMain.handle('naiwa:update:quit-and-install', (event) => {
+  ipcMain.handle('naiwa:update:quit-and-install', async (event) => {
     assertTrustedSender(event);
-    void flushRendererState();
+    await Promise.race([
+      flushRendererState(),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]).catch(() => {});
     return controller.quitAndInstall();
   });
 
@@ -264,65 +294,105 @@ function createSmokeHarness(win) {
 
   harness.pushError = pushError;
   harness.queryState = async () => {
+    const fallback = { state: null, hudVisible: false, hasThree: false };
     try {
-      return await win.webContents.executeJavaScript(
-        `(() => {
-          try {
-            if (window.NaiwaGameBridge && typeof window.NaiwaGameBridge.getState === 'function') return window.NaiwaGameBridge.getState();
-            if (window.DirectorSys && typeof window.DirectorSys.getDebugState === 'function') return window.DirectorSys.getDebugState();
-          } catch (e) {}
-          return null;
-        })()`,
-        true,
+      const res = await withTimeout(
+        win.webContents.executeJavaScript(
+          `(() => {
+            const hud = document.getElementById('hud');
+            const hudVisible = !!(hud && !hud.classList.contains('hidden'));
+            const hasThree = typeof THREE !== 'undefined';
+            let overlaysHidden = true;
+            try { overlaysHidden = !document.querySelector('.overlay:not(.hidden)'); } catch (e) {}
+            let bridgeState = null;
+            try {
+              if (window.NaiwaGameBridge && typeof window.NaiwaGameBridge.getState === 'function') {
+                bridgeState = window.NaiwaGameBridge.getState();
+              }
+            } catch (e) { bridgeState = null; }
+            const state = (typeof bridgeState === 'string' && bridgeState)
+              ? bridgeState
+              : (hudVisible && overlaysHidden ? 'play' : (bridgeState || null));
+            return { state, hudVisible, hasThree };
+          })()`,
+          true,
+        ),
+        3000,
+        fallback,
       );
+      if (!res || typeof res !== 'object') return fallback;
+      return {
+        state: res.state != null ? res.state : null,
+        hudVisible: Boolean(res.hudVisible),
+        hasThree: Boolean(res.hasThree),
+      };
     } catch {
-      return null;
+      return fallback;
     }
   };
 
-  harness.finish = async (forceOk, state) => {
+  harness.finish = async (forceOk, stateArg) => {
     if (harness.finished) return;
     harness.finished = true;
     if (harness.hardTimer) clearTimeout(harness.hardTimer);
 
-    const url = (() => {
-      try { return win.webContents.getURL() || `${serverOrigin}/index.html`; } catch { return `${serverOrigin}/index.html`; }
-    })();
-    let finalState = state;
-    if (finalState === undefined) finalState = await harness.queryState();
-    const hasFatal = harness.errors.some((e) => e && e.fatal !== false);
-    const ok = Boolean(forceOk) && finalState === 'play' && !hasFatal;
-    const result = { ok, url, state: finalState, errors: harness.errors.slice() };
+    let result = {
+      ok: false,
+      url: `${serverOrigin}/index.html`,
+      state: typeof stateArg === 'string' ? stateArg : null,
+      errors: harness.errors.slice(),
+    };
 
     try {
-      if (!win.isDestroyed()) {
-        const image = await win.webContents.capturePage();
-        await fs.promises.mkdir(path.dirname(pngPath), { recursive: true });
-        fs.writeFileSync(pngPath, image.toPNG());
+      const snap = await harness.queryState();
+      const stateFromArg = typeof stateArg === 'string' ? stateArg : (stateArg && typeof stateArg.state === 'string' ? stateArg.state : null);
+      const finalState = snap && typeof snap.state === 'string' ? snap.state : stateFromArg;
+      const url = (() => {
+        try { return win.webContents.getURL() || `${serverOrigin}/index.html`; } catch { return `${serverOrigin}/index.html`; }
+      })();
+      const hasFatal = harness.errors.some((e) => e && e.fatal !== false);
+      const hudVisible = Boolean(snap && snap.hudVisible);
+      const hasThree = Boolean(snap && snap.hasThree);
+      const ok = Boolean(forceOk) && finalState === 'play' && hudVisible && hasThree && !hasFatal;
+      result = { ok, url, state: finalState, errors: harness.errors.slice() };
+
+      try {
+        if (!win.isDestroyed()) {
+          const image = await withTimeout(
+            Promise.resolve().then(() => win.webContents.capturePage()).catch(() => null),
+            5000,
+            null,
+          );
+          if (image && typeof image.toPNG === 'function') {
+            await fs.promises.mkdir(path.dirname(pngPath), { recursive: true });
+            fs.writeFileSync(pngPath, image.toPNG());
+          } else {
+            result.errors.push({ type: 'screenshot-timeout', message: 'capturePage failed or timed out after 5s', fatal: false });
+          }
+        }
+      } catch (shotErr) {
+        result.errors.push({ type: 'screenshot-error', message: String((shotErr && shotErr.message) || shotErr), fatal: false });
       }
-    } catch (shotErr) {
-      result.errors.push({ type: 'screenshot-error', message: String((shotErr && shotErr.message) || shotErr), fatal: false });
-    }
 
-    try {
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, JSON.stringify(result, null, 2), 'utf8');
-    } catch {
-      // Last-resort sync write attempt.
-      try { fs.writeFileSync(outPath, JSON.stringify({ ok: false, url, state: finalState, errors: result.errors })); } catch {}
-    }
-
-    try {
-      if (serverHandle) {
-        await Promise.race([
-          serverHandle.close(),
-          new Promise((resolve) => setTimeout(resolve, 2000)),
-        ]);
+      try {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(result, null, 2), 'utf8');
+      } catch {
+        try { fs.writeFileSync(outPath, JSON.stringify({ ok: false, url, state: finalState, errors: result.errors })); } catch {}
       }
-    } catch {
-      // Best-effort server shutdown before exit.
+    } catch (fatalErr) {
+      result.ok = false;
+      result.errors.push({ type: 'pageerror', message: String((fatalErr && fatalErr.message) || fatalErr), fatal: true });
+      try {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(result, null, 2), 'utf8');
+      } catch {}
+    } finally {
+      try {
+        if (serverHandle) await withTimeout(serverHandle.close(), 2000, undefined);
+      } catch {}
+      app.exit(result.ok ? 0 : 1);
     }
-    app.exit(ok ? 0 : 1);
   };
 
   harness.hardTimer = setTimeout(() => {
@@ -351,7 +421,7 @@ function createSmokeHarness(win) {
               const drained = window.__naiwaSmokeErrors || [];
               window.__naiwaSmokeErrors = [];
               const btn = document.getElementById('btn-start');
-              const readyNow = !!(window.NaiwaGameBridge && btn && !btn.disabled);
+              const readyNow = !!(btn && !btn.disabled);
               return { ready: readyNow, drained };
             })()`,
             true,
@@ -385,7 +455,8 @@ function createSmokeHarness(win) {
       } catch {}
 
       const playDeadline = Date.now() + SMOKE_PLAY_TIMEOUT_MS;
-      let state = await harness.queryState();
+      let stateInfo = await harness.queryState();
+      let state = stateInfo && stateInfo.state;
       while (state !== 'play' && Date.now() < playDeadline) {
         try {
           await win.webContents.executeJavaScript(
@@ -422,7 +493,8 @@ function createSmokeHarness(win) {
         } catch {}
 
         await sleep(1000);
-        state = await harness.queryState();
+        stateInfo = await harness.queryState();
+        state = stateInfo && stateInfo.state;
       }
 
       // Drain any final page errors before deciding.
@@ -435,11 +507,13 @@ function createSmokeHarness(win) {
           }
         }
       } catch {}
-      state = await harness.queryState();
+      stateInfo = await harness.queryState();
+      state = stateInfo && stateInfo.state;
       await harness.finish(true, state);
     } catch (err) {
       pushError('pageerror', String((err && err.message) || err || 'smoke failure'), true);
-      await harness.finish(false, await harness.queryState());
+      const fallbackInfo = await harness.queryState();
+      await harness.finish(false, fallbackInfo && fallbackInfo.state);
     }
   };
 
@@ -456,6 +530,9 @@ async function bootstrap() {
   settingsPath = path.join(app.getPath('userData'), 'naiwa-desktop-settings.json');
 
   const autoUpdater = require('electron-updater').autoUpdater;
+  if (process.env.NAIWA_FORCE_UPDATE === '1') {
+    autoUpdater.forceDevUpdateConfig = true;
+  }
   updaterController = createUpdaterController({
     autoUpdater,
     currentVersion: app.getVersion(),
@@ -571,14 +648,26 @@ if (!gotSingleInstanceLock) {
     app.exit(1);
   });
 
-  app.on('before-quit', () => {
+  let isFlushingBeforeQuit = false;
+  let beforeQuitFlushPromise = null;
+  app.on('before-quit', (event) => {
     try { updaterController?.stopScheduler(); } catch {}
-    try { void flushRendererState().catch(() => {}); } catch {}
     try {
       if (serverHandle) {
         Promise.resolve(serverHandle.close()).catch(() => {});
       }
     } catch {}
+    if (isFlushingBeforeQuit) return; // Flush already completed: allow real quit through.
+
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    if (!beforeQuitFlushPromise) {
+      beforeQuitFlushPromise = flushWithTimeout(1500)
+        .catch(() => {})
+        .then(() => {
+          isFlushingBeforeQuit = true;
+          try { app.quit(); } catch {}
+        });
+    }
   });
 
   app.on('will-quit', () => {

@@ -503,10 +503,9 @@ test('preload exposes exact 10 NaiwaDesktop members and wires IPC channels corre
   assert.equal((listeners.get('naiwa:update:event') || []).length, 0);
 });
 
-function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
+function makeMainVmApp({ lockGranted = true, env = {}, fakeTimers = false, executeJavaScript = null, capturePage = null, isPackaged = false } = {}) {
   const appEvents = new Map();
   const winEvents = new Map();
-  const wcEvents = new Map();
   const handlers = {};
   const ipcAutoUpdater = new FakeAutoUpdater();
   const state = {
@@ -522,6 +521,8 @@ function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
     closeCount: 0,
     serverCloseCount: 0,
     serverRootDir: null,
+    timers: [],
+    executedScripts: [],
   };
 
   class FakeWebContents extends EventEmitter {
@@ -533,11 +534,24 @@ function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
     }
     setWindowOpenHandler(fn) { this.windowOpenHandler = fn; }
     getURL() { return this.url; }
-    async executeJavaScript() { return true; }
+    executeJavaScript(code, userGesture) {
+      state.executedScripts.push(String(code));
+      if (typeof executeJavaScript === 'function') {
+        try { return Promise.resolve(executeJavaScript(code, this)); }
+        catch (err) { return Promise.reject(err); }
+      }
+      return Promise.resolve(true);
+    }
     send(channel, payload) { this.sent.push({ channel, payload }); }
     sendInputEvent() {}
     openDevTools() {}
-    async capturePage() { return { toPNG: () => Buffer.from('fake-png') }; }
+    capturePage() {
+      if (typeof capturePage === 'function') {
+        try { return Promise.resolve(capturePage()); }
+        catch (err) { return Promise.reject(err); }
+      }
+      return Promise.resolve({ toPNG: () => Buffer.from('fake-png') });
+    }
   }
 
   class FakeBrowserWindow {
@@ -557,7 +571,7 @@ function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
   }
 
   const fakeApp = {
-    isPackaged: false,
+    isPackaged,
     requestSingleInstanceLock: () => lockGranted,
     quit: () => { state.quitCalled += 1; },
     exit: (code) => { state.exitCodes.push(code); },
@@ -603,6 +617,15 @@ function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
     return require(id);
   };
 
+  const vmSetTimeout = fakeTimers
+    ? (fn, ms) => { const h = { fn, ms: Number(ms), kind: 'timeout', fired: false, cleared: false, unref() {} }; state.timers.push(h); return h; }
+    : setTimeout;
+  const vmSetInterval = fakeTimers
+    ? (fn, ms) => { const h = { fn, ms: Number(ms), kind: 'interval', fired: false, cleared: false, unref() {} }; state.timers.push(h); return h; }
+    : setInterval;
+  const vmClearTimer = fakeTimers ? (h) => { if (h) h.cleared = true; } : clearTimeout;
+  const vmClearInterval = fakeTimers ? (h) => { if (h) h.cleared = true; } : clearInterval;
+
   const mainCode = fs.readFileSync(path.join(projectRoot, 'desktop', 'main.cjs'), 'utf8');
   const cleanEnv = { ...process.env, NAIWA_SMOKE_OUT: '', NAIWA_DEVTOOLS: '', NAIWA_FORCE_UPDATE: '', ...env };
   const fakeProcess = { env: cleanEnv, platform: process.platform };
@@ -610,16 +633,44 @@ function makeMainVmApp({ lockGranted = true, env = {} } = {}) {
   const mainDir = path.join(projectRoot, 'desktop');
   const wrapped = vm.runInNewContext(
     `(function (require, module, exports, __dirname, __filename, process) {\n${mainCode}\n})`,
-    { console, Buffer, setTimeout, clearTimeout, setInterval, clearInterval, URL },
+    {
+      console,
+      Buffer,
+      setTimeout: vmSetTimeout,
+      clearTimeout: vmClearTimer,
+      setInterval: vmSetInterval,
+      clearInterval: vmClearInterval,
+      URL,
+    },
     { filename: path.join(mainDir, 'main.cjs') },
   );
   wrapped(customRequire, moduleObj, moduleObj.exports, mainDir, path.join(mainDir, 'main.cjs'), fakeProcess);
 
   const flush = async () => {
-    for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    for (let i = 0; i < 25; i += 1) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10)); // real macrotask so real fs.promises I/O callbacks run
+    for (let i = 0; i < 40; i += 1) await Promise.resolve();
   };
 
-  return { moduleObj, state, handlers, appEvents, winEvents, ipcAutoUpdater, flush, fakeServer };
+  const fireTimers = (predicate) => {
+    const matched = state.timers.filter((t) => !t.cleared && !t.fired && predicate(t));
+    for (const t of matched) {
+      if (t.kind === 'timeout') t.fired = true;
+      t.fn();
+    }
+    return matched.length;
+  };
+
+  return { moduleObj, state, handlers, appEvents, winEvents, ipcAutoUpdater, flush, fireTimers, fakeServer };
+}
+
+function cleanupMainTmpDirs() {
+  const userDataRoot = path.join(projectRoot, '.tmp');
+  for (const entry of fs.readdirSync(userDataRoot)) {
+    if (entry.startsWith('t5-main-') || entry.startsWith('t5-smoke-')) {
+      fs.rmSync(path.join(userDataRoot, entry), { recursive: true, force: true });
+    }
+  }
 }
 
 test('main.cjs enforces single-instance lock, builds hardened BrowserWindow, and guards external URLs', async () => {
@@ -750,9 +801,389 @@ test('main.cjs enforces single-instance lock, builds hardened BrowserWindow, and
   } finally {
     app.ipcAutoUpdater.removeAllListeners();
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    const userDataRoot = path.join(projectRoot, '.tmp');
-    for (const entry of fs.readdirSync(userDataRoot)) {
-      if (entry.startsWith('t5-main-')) fs.rmSync(path.join(userDataRoot, entry), { recursive: true, force: true });
+    cleanupMainTmpDirs();
+  }
+});
+
+test('auto checks (timer / checkIfStale) and update-not-available never interrupt downloading or downloaded', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realClearInterval = globalThis.clearInterval;
+  const timeouts = [];
+  const intervals = [];
+  globalThis.setTimeout = (fn, ms) => { const h = { fn, ms, unref() {} }; timeouts.push(h); return h; };
+  globalThis.setInterval = (fn, ms) => { const h = { fn, ms, unref() {} }; intervals.push(h); return h; };
+  globalThis.clearTimeout = () => {};
+  globalThis.clearInterval = () => {};
+
+  try {
+    for (const initialAuto of [true, false]) {
+      const { autoUpdater, controller } = makeController({
+        isPackaged: true,
+        loadSettings: () => ({ autoUpdate: initialAuto }),
+      });
+      controller.startScheduler();
+      assert.equal(autoUpdater.autoDownload, initialAuto);
+
+      autoUpdater.emit('update-available', { version: '2.0.0' });
+      if (!initialAuto) {
+        await controller.downloadUpdate();
+      }
+      autoUpdater.emit('download-progress', { percent: 40, bytesPerSecond: 100, transferred: 40, total: 100 });
+      assert.equal(controller.getSnapshot().state, 'downloading');
+
+      const checksAtDownloading = autoUpdater.calls.checkForUpdates;
+      await controller.checkIfStale(0);
+      timeouts.forEach((t) => t.fn());
+      intervals.forEach((i) => i.fn());
+      await new Promise((r) => realSetTimeout(r, 5));
+      assert.equal(autoUpdater.calls.checkForUpdates, checksAtDownloading, 'no auto check while downloading');
+      assert.equal(controller.getSnapshot().state, 'downloading', 'timer/stale checks do not break downloading');
+
+      autoUpdater.emit('update-not-available', { version: '1.7.0' });
+      assert.equal(controller.getSnapshot().state, 'downloading', 'update-not-available must not regress downloading');
+
+      autoUpdater.emit('update-downloaded', { version: '2.0.0' });
+      assert.equal(controller.getSnapshot().state, 'downloaded');
+      assert.equal(controller.getSnapshot().latestVersion, '2.0.0');
+
+      const checksAtDownloaded = autoUpdater.calls.checkForUpdates;
+      await controller.checkIfStale(0);
+      timeouts.forEach((t) => t.fn());
+      intervals.forEach((i) => i.fn());
+      await new Promise((r) => realSetTimeout(r, 5));
+      assert.equal(autoUpdater.calls.checkForUpdates, checksAtDownloaded, 'no auto check once downloaded');
+
+      autoUpdater.emit('update-not-available', { version: '2.0.0' });
+      const after = controller.getSnapshot();
+      assert.equal(after.state, 'downloaded', 'main update button entry must remain in downloaded state');
+      assert.equal(after.latestVersion, '2.0.0');
+      assert.equal(after.autoDownload, initialAuto);
+      controller.stopScheduler();
+      timeouts.length = 0;
+      intervals.length = 0;
+    }
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+test('flush script uses bare lexical ShopSys/AchievementSys (not window.ShopSys) plus pagehide fallback', async () => {
+  const app = makeMainVmApp({ fakeTimers: true });
+  await app.flush();
+  try {
+    const beforeQuit = app.appEvents.get('before-quit');
+    beforeQuit({ preventDefault() {} });
+    await app.flush();
+    const flushScript = app.state.executedScripts.find((s) => s.includes('ShopSys'));
+    assert.ok(flushScript, 'flush script was executed via executeJavaScript');
+    assert.ok(!flushScript.includes('window.ShopSys'), 'must not read window.ShopSys (top-level const is not on window)');
+    assert.ok(flushScript.includes("typeof ShopSys !== 'undefined'") && flushScript.includes('ShopSys.flushSave'), 'checks bare ShopSys.flushSave');
+    assert.ok(flushScript.includes("typeof AchievementSys !== 'undefined'") && flushScript.includes('AchievementSys.flushSave'), 'prefers AchievementSys.flushSave');
+
+    // Behavioral execution with global lexical bindings (window.ShopSys intentionally undefined).
+    const counters = { shop: 0, achFlush: 0 };
+    const fakeWin = {
+      dispatchEvent() { counters.pagehide = (counters.pagehide || 0) + 1; return true; },
+    };
+    const FakeEvent = class FakeEvent { constructor(type) { this.type = type; } };
+    vm.runInNewContext(flushScript, {
+      window: fakeWin,
+      ShopSys: { flushSave: () => { counters.shop += 1; } },
+      AchievementSys: { flushSave: () => { counters.achFlush += 1; } },
+      Event: FakeEvent,
+    });
+    assert.equal(counters.shop, 1, 'ShopSys.flushSave invoked via bare identifier');
+    assert.equal(counters.achFlush, 1, 'AchievementSys.flushSave preferred when present');
+    assert.ok(counters.pagehide >= 1, 'pagehide fallback dispatched for dirty systems');
+
+    // Missing globals / missing flushSave must never throw (typeof guard works).
+    let pagehideOnly = 0;
+    vm.runInNewContext(flushScript, {
+      window: { dispatchEvent() { pagehideOnly += 1; return true; } },
+      AchievementSys: {},
+      Event: FakeEvent,
+    });
+    assert.ok(pagehideOnly >= 1, 'typeof guard skips missing ShopSys and still dispatches pagehide');
+  } finally {
+    app.ipcAutoUpdater.removeAllListeners();
+    cleanupMainTmpDirs();
+  }
+});
+
+test('quit-and-install IPC awaits flushRendererState before quitAndInstall (with 1.5s race cap)', async () => {
+  // 1) Normal flush: quitAndInstall must NOT run before flush resolves.
+  {
+    const d = deferred();
+    const app = makeMainVmApp({
+      fakeTimers: true,
+      executeJavaScript: (code) => (code.includes('ShopSys') ? d.promise : Promise.resolve(true)),
+    });
+    await app.flush();
+    try {
+      app.ipcAutoUpdater.emit('update-available', { version: '1.8.0' });
+      app.ipcAutoUpdater.emit('update-downloaded', { version: '1.8.0' });
+      const trusted = { sender: app.state.windows[0].webContents };
+      const pending = app.handlers['naiwa:update:quit-and-install'](trusted);
+      assert.ok(pending && typeof pending.then === 'function', 'returns a Promise');
+      assert.equal(app.ipcAutoUpdater.calls.quitAndInstall.length, 0, 'must not call quitAndInstall before flush completes');
+      d.resolve(true);
+      const res = await pending;
+      assert.equal(res.started, true);
+      assert.deepEqual(app.ipcAutoUpdater.calls.quitAndInstall, [[false, true]]);
+    } finally {
+      app.ipcAutoUpdater.removeAllListeners();
+      cleanupMainTmpDirs();
     }
   }
+
+  // 2) Hanging flush: 1.5s timeout race still triggers quitAndInstall.
+  {
+    const app = makeMainVmApp({
+      fakeTimers: true,
+      executeJavaScript: (code) => (code.includes('ShopSys') ? new Promise(() => {}) : Promise.resolve(true)),
+    });
+    await app.flush();
+    try {
+      app.ipcAutoUpdater.emit('update-available', { version: '1.8.0' });
+      app.ipcAutoUpdater.emit('update-downloaded', { version: '1.8.0' });
+      const trusted = { sender: app.state.windows[0].webContents };
+      const pending = app.handlers['naiwa:update:quit-and-install'](trusted);
+      await app.flush();
+      assert.equal(app.ipcAutoUpdater.calls.quitAndInstall.length, 0);
+      assert.ok(app.fireTimers((t) => t.ms === 1500) >= 1, '1.5s race timer scheduled');
+      const res = await pending;
+      assert.equal(res.started, true);
+      assert.equal(app.ipcAutoUpdater.calls.quitAndInstall.length, 1);
+    } finally {
+      app.ipcAutoUpdater.removeAllListeners();
+      cleanupMainTmpDirs();
+    }
+  }
+});
+
+test('before-quit prevents first quit, awaits flush (max 1.5s), then re-quits without preventDefault loop', async () => {
+  const d = deferred();
+  const app = makeMainVmApp({
+    fakeTimers: true,
+    executeJavaScript: (code) => (code.includes('ShopSys') ? d.promise : Promise.resolve(true)),
+  });
+  await app.flush();
+  try {
+    const beforeQuit = app.appEvents.get('before-quit');
+    const ev1 = { prevented: false, preventDefault() { this.prevented = true; } };
+    beforeQuit(ev1);
+    assert.equal(ev1.prevented, true, 'first before-quit is prevented to allow async save flush');
+    assert.equal(app.state.quitCalled, 0, 'does not quit before flush completes');
+
+    const evDuring = { prevented: false, preventDefault() { this.prevented = true; } };
+    beforeQuit(evDuring);
+    assert.equal(evDuring.prevented, true, 'concurrent before-quit while flushing is also blocked');
+    assert.equal(app.state.quitCalled, 0);
+
+    d.resolve(true);
+    await app.flush();
+    assert.equal(app.state.quitCalled, 1, 'calls app.quit() again once flush finished');
+
+    const evPassThrough = { prevented: false, preventDefault() { this.prevented = true; } };
+    beforeQuit(evPassThrough);
+    await app.flush();
+    assert.equal(evPassThrough.prevented, false, 'subsequent before-quit is not prevented (no infinite loop)');
+    assert.equal(app.state.quitCalled, 1, 'pass-through before-quit does not call app.quit() again');
+  } finally {
+    app.ipcAutoUpdater.removeAllListeners();
+    cleanupMainTmpDirs();
+  }
+
+  // Timeout branch also releases quit within 1.5s.
+  const hangApp = makeMainVmApp({
+    fakeTimers: true,
+    executeJavaScript: (code) => (code.includes('ShopSys') ? new Promise(() => {}) : Promise.resolve(true)),
+  });
+  await hangApp.flush();
+  try {
+    const beforeQuit = hangApp.appEvents.get('before-quit');
+    const ev = { prevented: false, preventDefault() { this.prevented = true; } };
+    beforeQuit(ev);
+    assert.equal(ev.prevented, true);
+    assert.equal(hangApp.state.quitCalled, 0);
+    hangApp.fireTimers((t) => t.ms === 1500);
+    await hangApp.flush();
+    assert.equal(hangApp.state.quitCalled, 1, 'hanging flush still quits after 1.5s timeout');
+  } finally {
+    hangApp.ipcAutoUpdater.removeAllListeners();
+    cleanupMainTmpDirs();
+  }
+});
+
+test('main sets autoUpdater.forceDevUpdateConfig=true when NAIWA_FORCE_UPDATE=1', async () => {
+  const forced = makeMainVmApp({ env: { NAIWA_FORCE_UPDATE: '1' } });
+  await forced.flush();
+  try {
+    assert.equal(forced.ipcAutoUpdater.forceDevUpdateConfig, true);
+  } finally {
+    forced.ipcAutoUpdater.removeAllListeners();
+    cleanupMainTmpDirs();
+  }
+  const normal = makeMainVmApp();
+  await normal.flush();
+  try {
+    assert.ok(!normal.ipcAutoUpdater.forceDevUpdateConfig, 'not set by default');
+  } finally {
+    normal.ipcAutoUpdater.removeAllListeners();
+    cleanupMainTmpDirs();
+  }
+});
+
+function fakeDomWindowForSmoke({ bridgeState, hasBridge = true, hudHidden = false, threeDefined = true, overlayOpen = false }) {
+  const hudEl = {
+    id: 'hud',
+    classList: { contains: (cls) => (cls === 'hidden' ? hudHidden : false) },
+  };
+  const btnEl = { id: 'btn-start', disabled: false, click() {} };
+  const windowObj = {
+    addEventListener() {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+  };
+  if (threeDefined) windowObj.THREE = { REVISION: '128' };
+  if (hasBridge) windowObj.NaiwaGameBridge = { getState: () => bridgeState };
+  const documentObj = {
+    addEventListener() {},
+    dispatchEvent() { return true; },
+    getElementById: (id) => (id === 'hud' ? hudEl : id === 'btn-start' ? btnEl : null),
+    querySelector: (sel) => (sel.includes('.overlay') ? (overlayOpen ? { id: 'menu' } : null) : null),
+    querySelectorAll: () => [],
+  };
+  return {
+    window: windowObj,
+    THREE: windowObj.THREE,
+    NaiwaGameBridge: windowObj.NaiwaGameBridge,
+    document: documentObj,
+  };
+}
+
+test('smoke ready poll checks only #btn-start enabled; query evaluates state/hudVisible/hasThree with DOM fallback', async () => {
+  const smokeDir = path.join(projectRoot, '.tmp', `t5-smoke-poll-${process.pid}-${Date.now()}`);
+  fs.mkdirSync(smokeDir, { recursive: true });
+  const smokeJson = path.join(smokeDir, 'out.json');
+  // Park run() on never-resolving first executeJavaScript so we can capture both scripts via direct run.
+  const captured = [];
+  const app = makeMainVmApp({
+    fakeTimers: true,
+    env: { NAIWA_SMOKE_OUT: smokeJson },
+    executeJavaScript: (code) => {
+      captured.push(code);
+      return Promise.resolve({ ready: true, drained: [] });
+    },
+  });
+  await app.flush();
+  try {
+    // Allow run() to reach click + querySnapshot.
+    app.fireTimers(() => false);
+    await app.flush();
+
+    const readyScript = app.state.executedScripts.find((s) => s.includes('btn-start') && s.includes('disabled') && !s.includes('click()'));
+    assert.ok(readyScript, 'ready-poll script captured');
+
+    // Ready poll passes when #btn-start enabled even without window.NaiwaGameBridge.
+    const ctxEnabled = fakeDomWindowForSmoke({ hasBridge: false, bridgeState: null });
+    const rEnabled = vm.runInNewContext(readyScript, ctxEnabled);
+    assert.equal(rEnabled.ready, true, 'ready poll must NOT require window.NaiwaGameBridge');
+
+    const ctxDisabled = fakeDomWindowForSmoke({ hasBridge: false, bridgeState: null });
+    ctxDisabled.document.getElementById('btn-start').disabled = true;
+    assert.equal(vm.runInNewContext(readyScript, ctxDisabled).ready, false, 'disabled button not ready');
+
+    // Query script evaluates state + hudVisible + hasThree.
+    const queryScript = app.state.executedScripts.find((s) => s.includes("getElementById('hud')") || s.includes('getElementById("hud")'));
+    assert.ok(queryScript, 'querySnapshot script contains hud lookup');
+
+    const qGood = vm.runInNewContext(queryScript, fakeDomWindowForSmoke({ bridgeState: 'play', hudHidden: false, threeDefined: true }));
+    assert.equal(qGood.state, 'play');
+    assert.equal(qGood.hudVisible, true);
+    assert.equal(qGood.hasThree, true);
+
+    const qNoThree = vm.runInNewContext(queryScript, fakeDomWindowForSmoke({ bridgeState: 'play', hudHidden: false, threeDefined: false }));
+    assert.equal(qNoThree.hasThree, false, 'typeof THREE check reflected in hasThree');
+
+    const qHudHidden = vm.runInNewContext(queryScript, fakeDomWindowForSmoke({ bridgeState: 'play', hudHidden: true, threeDefined: true }));
+    assert.equal(qHudHidden.hudVisible, false, 'hud.hidden class -> hudVisible false');
+
+    const qDomFallback = vm.runInNewContext(queryScript, fakeDomWindowForSmoke({ hasBridge: false, hudHidden: false, threeDefined: true, overlayOpen: false }));
+    assert.equal(qDomFallback.state, 'play', 'DOM fallback (#hud visible & no visible .overlay) yields play when bridge missing');
+
+    const qDomMenu = vm.runInNewContext(queryScript, fakeDomWindowForSmoke({ hasBridge: false, hudHidden: true, threeDefined: true, overlayOpen: true }));
+    assert.notEqual(qDomMenu.state, 'play', 'menu overlay visible + hud hidden is not play');
+  } finally {
+    app.ipcAutoUpdater.removeAllListeners();
+    fs.rmSync(smokeDir, { recursive: true, force: true });
+    cleanupMainTmpDirs();
+  }
+});
+
+test('smoke end-to-end: ok requires state play + #hud visible + THREE, capturePage 5s timeout still reaches app.exit', async () => {
+  async function runCase({ hudHidden = false, threeDefined = true, hangCapture = false }) {
+    const smokeDir = path.join(projectRoot, '.tmp', `t5-smoke-e2e-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    fs.mkdirSync(smokeDir, { recursive: true });
+    const smokeJson = path.join(smokeDir, 'result.json');
+    let queryResult = { state: 'play', hudVisible: !hudHidden, hasThree: threeDefined };
+    const app = makeMainVmApp({
+      fakeTimers: true,
+      env: { NAIWA_SMOKE_OUT: smokeJson },
+      executeJavaScript: (code) => {
+        if (code.includes("getElementById('hud')") || code.includes('getElementById("hud")')) return Promise.resolve(queryResult);
+        if (code.includes('__naiwaSmokeHooked')) return Promise.resolve({ ready: true, drained: [] });
+        if (code.includes('__naiwaSmokeErrors')) return Promise.resolve([]);
+        return Promise.resolve(true);
+      },
+      capturePage: hangCapture ? () => new Promise(() => {}) : () => ({ toPNG: () => Buffer.from('PNG-BYTES') }),
+    });
+    try {
+      await app.flush();
+      // Also step non-hard timers in case any 500ms/1000ms sleep occurred.
+      for (let i = 0; i < 5 && app.state.exitCodes.length === 0; i += 1) {
+        app.fireTimers((t) => t.ms !== 85000 && t.ms !== 5000);
+        await app.flush();
+      }
+      if (hangCapture) {
+        assert.equal(app.state.exitCodes.length, 0, 'before 5s capture timeout, finish still waiting on screenshot');
+        app.fireTimers((t) => t.ms === 5000);
+        await app.flush();
+      } else if (app.state.exitCodes.length === 0) {
+        app.fireTimers((t) => t.ms === 5000);
+        await app.flush();
+      }
+
+      assert.ok(app.state.exitCodes.length >= 1, 'app.exit must be called');
+      const exitCode = app.state.exitCodes[app.state.exitCodes.length - 1];
+      const data = JSON.parse(fs.readFileSync(smokeJson, 'utf8'));
+      const pngPath = smokeJson.replace(/\.json$/i, '') + '.png';
+      assert.equal(typeof data.state, 'string', 'JSON state remains a string value');
+      if (!hangCapture && hudHidden === false && threeDefined === true) {
+        assert.equal(data.ok, true, `expected ok:true, got ${JSON.stringify(data)}`);
+        assert.equal(exitCode, 0);
+        assert.ok(fs.existsSync(pngPath) && fs.statSync(pngPath).size > 0, 'screenshot written');
+      } else if (hangCapture) {
+        assert.equal(exitCode, 0, 'screenshot timeout is non-fatal when game reached play cleanly');
+        assert.equal(data.ok, true);
+      } else {
+        assert.equal(data.ok, false, `expected ok:false for hudHidden=${hudHidden} threeDefined=${threeDefined}`);
+        assert.equal(exitCode, 1);
+      }
+      assert.ok(app.state.serverCloseCount >= 1, 'server closed before exit');
+    } finally {
+      app.ipcAutoUpdater.removeAllListeners();
+      fs.rmSync(smokeDir, { recursive: true, force: true });
+      cleanupMainTmpDirs();
+    }
+  }
+
+  await runCase({});
+  await runCase({ hudHidden: true });
+  await runCase({ threeDefined: false });
+  await runCase({ hangCapture: true });
 });
