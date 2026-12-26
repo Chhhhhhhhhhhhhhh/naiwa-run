@@ -219,6 +219,14 @@ jobs:
           merge-multiple: true
           path: dist-all
       - name: Verify downloaded package files exist
-        run: ls -la dist-all
+        run: |
+          set -e
+          # Windows artifact 因同时附带 .tmp 截图，下载后会保留 dist-desktop/ 子目录；平铺到根目录供发布管线读取
+          if [ -d dist-all/dist-desktop ]; then cp -f dist-all/dist-desktop/* dist-all/; fi
+          ls -la dist-all
+          test -f dist-all/NaiwaRun-Setup.exe
+          test -f dist-all/NaiwaRun-Setup.exe.blockmap
+          test -f dist-all/latest.yml
+          test -f dist-all/NaiwaRun.apk
       - name: Upload to draft, verify, atomically publish & write release-meta
         run: node scripts/publish-release-pipeline.mjs --tag "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}" --dir dist-all
