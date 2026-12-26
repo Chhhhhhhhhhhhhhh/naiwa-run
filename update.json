@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "version": "1.7.0",
+  "versionCode": 1007000,
+  "tag": "v1.7.0",
+  "publishedAt": "2026-12-26T14:04:06.564Z",
+  "minSupportedVersion": "1.0.0",
+  "notes": [
+    "放学别走，这次整条街的剧本归你管！导演狂欢版上线：6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速、每日导演单、60 项成就；同时首次提供 Windows 安装包 与 Android APK，并支持游戏内自动更",
+    "🎬 导演狂欢模式（默认）：保留「经典狂奔」纯净规则；?seed= 同种子好友挑战强制经典规则，公平可比",
+    "🌪️ 6 种随机街道异变：📦 快递爆仓（撞碎软纸箱得奶瓶、跳过来路铁箱）· 🪐 晚风低重力（重力 0.58×，高空奶瓶弧）· 🙋 老师动作查岗（跳/滑/换道答题，超时不惩罚）· 🧲 奶瓶磁场潮汐（外道奶瓶 ×2，2.6 秒翻转）·",
+    "🃏 里程碑三选一「梗祝福」：每 800m 冻结世界抽卡，12 种祝福（弹簧膝盖二段跳、护奶金光免伤、显眼包电池…）+ 3 组金色羁绊进化：银河吸管 / 全场焦点 / 无限加更",
+    "⚡ 主动梗技能：跑前选择 🧨 显眼包冲击（70m 清场甩老师）/ ⏱️ 班主任慢放（5 秒慢动作+大范围磁吸）/ 🛡️ 奶霸护体（+2 光盾+强磁吸），攒满能量按 E 或点右下角圆钮释放",
+    "👻 最佳影子同屏竞速：按模式记录个人最佳轨迹，下一局半透明影子实时比拼，首次反超 +15 能量",
+    "📋 每日导演单 & 60 项成就：每天 3 个离线小目标自动发奖；新增 10 项导演成就与「导演系系主任」「满编梗导大宗师」段位",
+    "🎮 全面优化：奶瓶入账异步合并写盘、自动画质分级调节、手柄支持、减少动态效果 / 高对比预警 / 震动开关、存档码跨端迁移+自动备份+一键撤销、修复跨局延迟弹字等小 Bug"
+  ],
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.7.0",
+  "web": {
+    "version": "1.7.0",
+    "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
+  },
+  "windows": {
+    "fileName": "NaiwaRun-Setup.exe",
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun-Setup.exe",
+    "sha256": "c20df2214ffa0d353fc3a99e18748886f4edb12ca335a25c3a15ea145a51a2bb",
+    "size": 124046093
+  },
+  "android": {
+    "fileName": "NaiwaRun.apk",
+    "versionCode": 1007000,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun.apk",
+    "sha256": "ae84aab231b1d7d4e3053b130f3403b496d1da40f2bf6c39336824c88af43ddb",
+    "size": 6683123
+  }
+}
