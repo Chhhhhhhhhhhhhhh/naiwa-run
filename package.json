@@ -51,6 +51,7 @@
       "director.js",
       "update-client.js",
       "version.json",
+      "desktop/**",
       "vendor/**",
       "assets/**",
       "package.json",

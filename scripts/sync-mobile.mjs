@@ -30,7 +30,9 @@ export function copyWebAssetsToMobileDist(repoRoot) {
 export async function runMobileSync({ repoRoot = process.cwd(), skipCapSync = false } = {}) {
   const root = path.resolve(repoRoot);
   copyWebAssetsToMobileDist(root);
-  const capCli = path.join(root, 'node_modules', '@capacitor', 'cli', 'bin', 'cap.js');
+  const capBinDir = path.join(root, 'node_modules', '@capacitor', 'cli', 'bin');
+  const capCli = ['capacitor', 'cap.js', 'cap'].map(n => path.join(capBinDir, n)).find(p => fs.existsSync(p));
+  if (!capCli) throw new Error('未找到 Capacitor CLI 入口文件 (bin/capacitor)');
   const androidDir = path.join(root, 'android');
   if (!fs.existsSync(androidDir)) {
     if (!fs.existsSync(capCli)) throw new Error('未安装 @capacitor/cli');
