@@ -164,6 +164,41 @@
     return utf8DecodeStrictManual(bytes);
   }
 
+  const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  function bytesToBase64Manual(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+      const b0 = bytes[i];
+      const has1 = i + 1 < bytes.length;
+      const has2 = i + 2 < bytes.length;
+      const b1 = has1 ? bytes[i + 1] : 0;
+      const b2 = has2 ? bytes[i + 2] : 0;
+      const n = (b0 << 16) | (b1 << 8) | b2;
+      out += B64_ALPHABET[(n >> 18) & 63] + B64_ALPHABET[(n >> 12) & 63] +
+        (has1 ? B64_ALPHABET[(n >> 6) & 63] : '=') + (has2 ? B64_ALPHABET[n & 63] : '=');
+    }
+    return out;
+  }
+
+  function base64ToBytesManual(b64) {
+    const clean = b64.replace(/=+$/g, '');
+    const out = [];
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < clean.length; i++) {
+      const val = B64_ALPHABET.indexOf(clean[i]);
+      if (val < 0) throw new Error('invalid base64 char');
+      buffer = (buffer << 6) | val;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push((buffer >> bits) & 0xff);
+      }
+    }
+    return Uint8Array.from(out);
+  }
+
   function bytesToBase64Url(bytes) {
     let b64;
     if (typeof btoa === 'function') {
@@ -177,7 +212,7 @@
     } else if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
       b64 = Buffer.from(bytes).toString('base64');
     } else {
-      throw new Error('base64 encoder unavailable');
+      b64 = bytesToBase64Manual(bytes);
     }
     return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   }
@@ -198,7 +233,7 @@
       bytes = new Uint8Array(buf.length);
       for (let i = 0; i < buf.length; i++) bytes[i] = buf[i];
     } else {
-      throw new Error('base64 decoder unavailable');
+      bytes = base64ToBytesManual(b64);
     }
     if (bytesToBase64Url(bytes) !== str) throw new Error('non-canonical base64url');
     return bytes;
@@ -362,44 +397,25 @@
   }
 
   function createSafeBrowserStorage(win) {
-    const mem = createMemoryStorage();
     let ls = null;
     try {
       ls = win && win.localStorage ? win.localStorage : null;
     } catch (_) {
       ls = null;
     }
+    if (!ls) {
+      // Only when localStorage itself is unavailable (e.g. SecurityError getter):
+      // switch the whole adapter consistently to in-memory storage.
+      return createMemoryStorage();
+    }
+    // Direct passthrough: QuotaExceededError / other localStorage errors must propagate
+    // to callers so transactional import/rollback can react truthfully.
     return {
-      get length() {
-        if (ls) {
-          try { return ls.length; } catch (_) {}
-        }
-        return mem.length;
-      },
-      key(i) {
-        if (ls) {
-          try { return ls.key(i); } catch (_) {}
-        }
-        return mem.key(i);
-      },
-      getItem(k) {
-        if (ls) {
-          try { return ls.getItem(k); } catch (_) {}
-        }
-        return mem.getItem(k);
-      },
-      setItem(k, v) {
-        if (ls) {
-          try { ls.setItem(k, v); return; } catch (_) {}
-        }
-        mem.setItem(k, v);
-      },
-      removeItem(k) {
-        if (ls) {
-          try { ls.removeItem(k); } catch (_) {}
-        }
-        mem.removeItem(k);
-      }
+      get length() { return ls.length; },
+      key(i) { return ls.key(i); },
+      getItem(k) { return ls.getItem(k); },
+      setItem(k, v) { ls.setItem(k, v); },
+      removeItem(k) { ls.removeItem(k); }
     };
   }
 
@@ -526,21 +542,40 @@
       }
     }
 
-    function rollbackTo(preEntries, priorUndo, restoreUndoValue) {
-      for (const k of Object.keys(preEntries)) {
-        try { store.setItem(k, preEntries[k]); } catch (_) {}
+    function restoreSnapshotKey(key, priorValue) {
+      try {
+        if (priorValue === null || priorValue === undefined) store.removeItem(key);
+        else store.setItem(key, priorValue);
+        return true;
+      } catch (_) {
+        return false;
       }
+    }
+
+    function rollbackTo(preEntries, priorUndo, priorPrev, restoreSnapshots) {
+      let complete = true;
+      // 1. Delete current managed keys absent from preEntries first to free quota
       for (const k of listManagedKeys()) {
         if (!hasOwn(preEntries, k)) {
-          try { store.removeItem(k); } catch (_) {}
+          try { store.removeItem(k); } catch (_) { complete = false; }
         }
       }
-      if (restoreUndoValue) {
-        try {
-          if (priorUndo === null || priorUndo === undefined) store.removeItem('naiwa-import-undo');
-          else store.setItem('naiwa-import-undo', priorUndo);
-        } catch (_) {}
+      // 2. Write back every pre-snapshot entry
+      for (const k of Object.keys(preEntries)) {
+        try { store.setItem(k, preEntries[k]); } catch (_) { complete = false; }
       }
+      // 3. Restore internal snapshot keys to their prior values (no leftovers)
+      if (restoreSnapshots) {
+        if (!restoreSnapshotKey('naiwa-import-undo', priorUndo)) complete = false;
+        if (!restoreSnapshotKey('naiwa-backup-prev', priorPrev)) complete = false;
+      }
+      return complete;
+    }
+
+    function rollbackFailureReason(complete) {
+      return complete
+        ? '写入失败已回滚'
+        : '写入失败且部分回滚受限，请通过备份恢复存档';
     }
 
     function importText(text) {
@@ -550,19 +585,28 @@
       safeFlush();
       const preEnv = buildEnvelope();
       const preEntries = preEnv.entries;
+      const preCode = encodeEnvelope(preEnv);
       const priorUndo = safeGet('naiwa-import-undo');
+      const priorPrev = safeGet('naiwa-backup-prev');
 
       try {
-        store.setItem('naiwa-import-undo', encodeEnvelope(preEnv));
+        store.setItem('naiwa-import-undo', preCode);
       } catch (_) {
         return fail('写入撤销快照失败，导入已取消');
+      }
+      try {
+        store.setItem('naiwa-backup-prev', preCode);
+      } catch (_) {
+        // Undo write already succeeded; restore it to its prior value so nothing else changes
+        restoreSnapshotKey('naiwa-import-undo', priorUndo);
+        return fail('写入导入前备份失败，导入已取消');
       }
 
       try {
         applyEntries(dec.envelope.entries);
       } catch (_) {
-        rollbackTo(preEntries, priorUndo, true);
-        return { ok: false, reason: '写入失败已回滚' };
+        const complete = rollbackTo(preEntries, priorUndo, priorPrev, true);
+        return fail(rollbackFailureReason(complete));
       }
       return { ok: true };
     }
@@ -580,8 +624,8 @@
         applyEntries(dec.envelope.entries);
         store.removeItem('naiwa-import-undo');
       } catch (_) {
-        rollbackTo(preEntries, null, false);
-        return { ok: false, reason: '写入失败已回滚' };
+        const complete = rollbackTo(preEntries, null, null, false);
+        return fail(rollbackFailureReason(complete));
       }
       return { ok: true };
     }
@@ -723,7 +767,7 @@
     module.exports = api;
   }
 
-  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+  if (typeof window !== 'undefined') {
     try {
       api.bootstrapHealth();
     } catch (_) {}

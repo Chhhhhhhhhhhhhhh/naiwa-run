@@ -145,7 +145,7 @@ test('browser IIFE branch exposes window.NaiwaSaveSys and auto-runs bootstrapHea
   assert.equal(fakeLS.getItem('naiwa-shop-v1'), null);
   assert.deepEqual(JSON.parse(fakeLS.getItem('naiwa-quarantine')), { 'naiwa-shop-v1': '{corrupt' });
 
-  // Throwing localStorage access on bootstrap must never break script load
+  // Throwing localStorage methods on bootstrap must never break script load
   const throwingLS = {
     get length() { throw new Error('denied'); },
     key() { throw new Error('denied'); },
@@ -158,6 +158,131 @@ test('browser IIFE branch exposes window.NaiwaSaveSys and auto-runs bootstrapHea
     vm.runInNewContext(code, { window: win2, localStorage: throwingLS, TextEncoder, TextDecoder });
   });
   assert.ok(win2.NaiwaSaveSys);
+});
+
+function makeByteQuotaLS(initial = {}, quotaBytes = Infinity) {
+  const m = new Map(Object.entries(initial));
+  const sizeOf = () => {
+    let total = 0;
+    for (const [k, v] of m) total += k.length + v.length;
+    return total;
+  };
+  return {
+    get length() { return m.size; },
+    key(i) { const ks = Array.from(m.keys()); return i >= 0 && i < ks.length ? ks[i] : null; },
+    getItem(k) { k = String(k); return m.has(k) ? m.get(k) : null; },
+    setItem(k, v) {
+      k = String(k); v = String(v);
+      const next = new Map(m);
+      next.set(k, v);
+      let total = 0;
+      for (const [nk, nv] of next) total += nk.length + nv.length;
+      if (total > quotaBytes) {
+        const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e;
+      }
+      m.set(k, v);
+    },
+    removeItem(k) { m.delete(String(k)); },
+    _dump() { const o = {}; for (const [k, v] of m) o[k] = v; return o; }
+  };
+}
+
+test('review Critical: browser default singleton propagates QuotaExceededError on import (no fake mem success / data loss)', () => {
+  const code = fs.readFileSync(new URL('../save-system.js', import.meta.url), 'utf8');
+  const initial = {
+    'naiwa-best-distance': '123',
+    'naiwa-shop-v1': '{"bottles":7}',
+    'naiwa-old-managed': 'old-managed-value',
+    'naiwa-backup-latest': 'KEEP_LATEST',
+    'other-key': 'keep'
+  };
+
+  // 1. Every setItem on localStorage throws QuotaExceededError while getItem/removeItem work normally
+  const lsAlwaysFull = makeByteQuotaLS(initial, 0);
+  const win1 = { localStorage: lsAlwaysFull };
+  // Deliberately omit bare `localStorage` global in sandbox (browser btoa/atob provided like real browsers)
+  vm.runInNewContext(code, { window: win1, TextEncoder, TextDecoder, btoa, atob });
+  const singleton1 = win1.NaiwaSaveSys;
+  assert.ok(singleton1);
+  const validCode = singleton1.encodeEnvelope({
+    format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 1,
+    entries: { 'naiwa-best-distance': '999', 'naiwa-new-only': 'x' }
+  });
+  const before1 = lsAlwaysFull._dump();
+  const res1 = singleton1.importText(validCode);
+  assert.equal(res1.ok, false, 'must NOT report ok:true when real localStorage setItem throws');
+  assert.deepEqual(lsAlwaysFull._dump(), before1, 'real localStorage keys/values must be 100% unchanged');
+  assert.equal(lsAlwaysFull.getItem('naiwa-shop-v1'), '{"bottles":7}');
+  assert.equal(lsAlwaysFull.getItem('naiwa-old-managed'), 'old-managed-value');
+
+  // 2. Byte-quota exhaustion partway through main writes: first few writes succeed, Nth throws; singleton rolls back completely
+  const initialBytes = (() => { let s = 0; for (const [k, v] of Object.entries(initial)) s += k.length + v.length; return s; })();
+  const validCode2 = singleton1.encodeEnvelope({
+    format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 2,
+    entries: {
+      'naiwa-best-distance': '888',
+      'naiwa-shop-v1': '{"bottles":99}',
+      'naiwa-chunk-1': 'a'.repeat(120),
+      'naiwa-chunk-2': 'b'.repeat(120),
+      'naiwa-chunk-3': 'c'.repeat(1200) // big chunk exceeds remaining quota
+    }
+  });
+  // Set quota to allow undo + backup-prev snapshot writes plus a few imported keys, then exhaust
+  const probeSys = createSaveSystem(new MapStorage(initial), { now: () => 2, getAppVersion: () => '1.7.0' });
+  const preCodeLen = probeSys.exportCode().length;
+  const quotaAfterSnapshots = initialBytes + preCodeLen * 3 + 450;
+  const quotaLimitedLS = makeByteQuotaLS(initial, quotaAfterSnapshots);
+  const win2 = { localStorage: quotaLimitedLS };
+  vm.runInNewContext(code, { window: win2, TextEncoder, TextDecoder, btoa, atob });
+  const singleton2 = win2.NaiwaSaveSys;
+  const before2 = quotaLimitedLS._dump();
+  const res2 = singleton2.importText(validCode2);
+  assert.equal(res2.ok, false, 'Nth write quota failure must fail import');
+  assert.equal(res2.reason, '写入失败已回滚');
+  assert.deepEqual(quotaLimitedLS._dump(), before2, 'default singleton completely rolls back real localStorage after partial writes');
+
+  // 3. removeItem error on cleanup also propagates and rolls back (fail once so rollback removal succeeds)
+  let removeFailed = false;
+  const baseLS = makeByteQuotaLS(initial);
+  const origRemove = baseLS.removeItem.bind(baseLS);
+  baseLS.removeItem = (k) => {
+    if (!removeFailed && k === 'naiwa-old-managed') {
+      removeFailed = true;
+      throw new Error('removeItem denied');
+    }
+    return origRemove(k);
+  };
+  const win3 = { localStorage: baseLS };
+  vm.runInNewContext(code, { window: win3, TextEncoder, TextDecoder, btoa, atob });
+  const before3 = baseLS._dump();
+  const res3 = win3.NaiwaSaveSys.importText(validCode2);
+  assert.equal(removeFailed, true, 'cleanup attempted to remove extra managed key');
+  assert.equal(res3.ok, false, 'removeItem failure must not silently return ok:true');
+  assert.deepEqual(baseLS._dump(), before3, 'rolled back after removeItem failure');
+});
+
+test('review Critical/Important: SecurityError getter on localStorage -> load safe, NaiwaSaveSys usable on consistent memory adapter', () => {
+  const code = fs.readFileSync(new URL('../save-system.js', import.meta.url), 'utf8');
+  const winObj = {};
+  const secErr = () => { const e = new Error('SecurityError'); e.name = 'SecurityError'; throw e; };
+  Object.defineProperty(winObj, 'localStorage', { configurable: true, get: secErr });
+  const sandbox = { window: winObj, TextEncoder, TextDecoder };
+  // Even bare global `localStorage` is an accessor throwing SecurityError
+  Object.defineProperty(sandbox, 'localStorage', { configurable: true, get: secErr });
+
+  assert.doesNotThrow(() => vm.runInNewContext(code, sandbox), 'script load must not throw uncaught SecurityError');
+  const sys = winObj.NaiwaSaveSys;
+  assert.ok(sys, 'NaiwaSaveSys still mounted');
+  const entries = { 'naiwa-best-distance': '42', 'naiwa-shop-v1': '{"bottles":6}' };
+  const validCode = sys.encodeEnvelope({ format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 5, entries });
+  const toHost = (v) => JSON.parse(JSON.stringify(v));
+  assert.equal(sys.importText(validCode).ok, true, 'memory fallback accepts writes consistently');
+  assert.deepEqual(toHost(sys.exportEnvelope().entries), entries, 'memory fallback reads back what was written');
+  // No btoa/atob/Buffer in this sandbox -> also verifies pure-JS base64 alphabet fallback end-to-end
+  const exportedHere = sys.exportCode();
+  assert.equal(sys.decodeAndValidate(exportedHere).ok, true);
+  assert.deepEqual(toHost(sys.decodeAndValidate(exportedHere).envelope.entries), entries);
+  assert.equal(sys.createBackupNow(), true);
 });
 
 test('group 1: Chinese/emoji/nested JSON round-trip lossless and tamper leaves storage untouched', () => {
@@ -424,23 +549,31 @@ test('group 3: import deletes extra managed keys, preserves backups/non-managed,
   assert.deepEqual(v2.summary, { keysCount: 1, bottles: 0, best: 0 });
 
   assert.deepEqual(sys.importText(code), { ok: true });
+  const preImportManaged = {
+    'naiwa-best-distance': '100',
+    'naiwa-shop-v1': '{"bottles":5}',
+    'naiwa-old-only': 'old-value'
+  };
   assert.equal(storage.getItem('naiwa-best-distance'), '999');
   assert.equal(storage.getItem('naiwa-shop-v1'), '{"bottles":42,"tag":"新"}');
   assert.equal(storage.getItem('naiwa-new-key'), '新增🎉');
   assert.equal(storage.getItem('naiwa-old-only'), null, 'extra managed key deleted');
   assert.equal(storage.getItem('naiwa-backup-latest'), 'EXISTING_LATEST', 'backup-latest preserved');
-  assert.equal(storage.getItem('naiwa-backup-prev'), 'EXISTING_PREV');
   assert.equal(storage.getItem('naiwa-quarantine'), '{"q":"1"}');
   assert.equal(storage.getItem('other-key'), 'foreign-value');
 
   assert.equal(sys.canUndoImport(), true);
   const undoCode = storage.getItem('naiwa-import-undo');
   assert.ok(undoCode.startsWith('NW2.'));
-  assert.deepEqual(sys.decodeAndValidate(undoCode).envelope.entries, {
-    'naiwa-best-distance': '100',
-    'naiwa-shop-v1': '{"bottles":5}',
-    'naiwa-old-only': 'old-value'
-  });
+  assert.deepEqual(sys.decodeAndValidate(undoCode).envelope.entries, preImportManaged);
+
+  // Ruling: importText also writes the identical pre-import snapshot code into naiwa-backup-prev
+  const prevCode = storage.getItem('naiwa-backup-prev');
+  assert.equal(prevCode, undoCode, 'backup-prev stores the exact same pre-import snapshot code as undo');
+  assert.notEqual(prevCode, 'EXISTING_PREV');
+  const prevDec = sys.decodeAndValidate(prevCode);
+  assert.equal(prevDec.ok, true, 'backup-prev code decodes via decodeAndValidate');
+  assert.deepEqual(prevDec.envelope.entries, preImportManaged);
 
   assert.deepEqual(sys.undoLastImport(), { ok: true });
   assert.equal(storage.getItem('naiwa-best-distance'), '100');
@@ -448,7 +581,9 @@ test('group 3: import deletes extra managed keys, preserves backups/non-managed,
   assert.equal(storage.getItem('naiwa-old-only'), 'old-value', 'pre-import extra key restored');
   assert.equal(storage.getItem('naiwa-new-key'), null, 'imported new key removed on undo');
   assert.equal(storage.getItem('naiwa-backup-latest'), 'EXISTING_LATEST');
-  assert.equal(storage.getItem('naiwa-backup-prev'), 'EXISTING_PREV');
+  // Ruling: even after undo snapshot is consumed, backup-prev retains the pre-import snapshot
+  assert.equal(storage.getItem('naiwa-backup-prev'), undoCode, 'backup-prev survives undo consumption');
+  assert.deepEqual(sys.decodeAndValidate(storage.getItem('naiwa-backup-prev')).envelope.entries, preImportManaged);
   assert.equal(storage.getItem('naiwa-quarantine'), '{"q":"1"}');
   assert.equal(storage.getItem('other-key'), 'foreign-value');
   assert.equal(sys.canUndoImport(), false, 'undo key cleared after undo');
@@ -461,7 +596,8 @@ test('group 4: quota failure at undo write or Nth setItem rolls back completely'
     'naiwa-a': 'A0',
     'naiwa-b': 'B0',
     'naiwa-keep-extra': 'keep-me',
-    'naiwa-backup-latest': 'BACKUP_LATEST'
+    'naiwa-backup-latest': 'BACKUP_LATEST',
+    'naiwa-backup-prev': 'OLD_PREV'
   };
   const targetCode = sysCode({
     'naiwa-best-distance': '999',
@@ -483,9 +619,19 @@ test('group 4: quota failure at undo write or Nth setItem rolls back completely'
   assert.equal(typeof resA.reason, 'string');
   assert.deepEqual(snapshot(storageA), initial);
 
+  // A2. naiwa-backup-prev write fails right after undo write -> both restored to prior values, nothing else touched
+  const storageA2 = new MapStorage(initial, (k) => k === 'naiwa-backup-prev');
+  const resA2 = createSaveSystem(storageA2).importText(targetCode);
+  assert.equal(resA2.ok, false);
+  assert.deepEqual(snapshot(storageA2), initial);
+
   // B. Nth setItem during main write fails (prior undo absent) -> exact rollback + undo removed
   for (const failKey of ['naiwa-c', 'naiwa-a']) {
-    const storageB = new MapStorage(initial, (k) => k === failKey);
+    let failedOnce = false;
+    const storageB = new MapStorage(initial, (k) => {
+      if (!failedOnce && k === failKey) { failedOnce = true; return true; }
+      return false;
+    });
     const sysB = createSaveSystem(storageB);
     const resB = sysB.importText(targetCode);
     assert.equal(resB.ok, false);
@@ -527,6 +673,66 @@ test('group 4: quota failure at undo write or Nth setItem rolls back completely'
   assert.equal(storageD.getItem('naiwa-best-distance'), '100');
   assert.equal(storageD.getItem('naiwa-old'), null);
   assert.equal(storageD.getItem('naiwa-import-undo'), undoBefore);
+});
+
+test('group 4 Minor: rollback deletes extras before restoring preEntries, and reports partial rollback restriction on failure', () => {
+  // 1. Order test: rollback removes extra current keys BEFORE writing back preEntries (frees quota first)
+  const ops = [];
+  const m = new Map(Object.entries({
+    'naiwa-a': 'A0',
+    'naiwa-b': 'B0',
+    'naiwa-old': 'OLD'
+  }));
+  let failDone = false;
+  const customStore = {
+    get length() { return m.size; },
+    key(i) { return Array.from(m.keys())[i] ?? null; },
+    getItem(k) { return m.has(k) ? m.get(k) : null; },
+    setItem(k, v) {
+      ops.push('set:' + k);
+      if (!failDone && k === 'naiwa-new') { failDone = true; throw new Error('QuotaExceededError'); }
+      m.set(k, v);
+    },
+    removeItem(k) {
+      ops.push('del:' + k);
+      m.delete(k);
+    }
+  };
+  const sys = createSaveSystem(customStore);
+  const target = sys.encodeEnvelope({
+    format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 1,
+    entries: { 'naiwa-a': 'A1', 'naiwa-temp': 'TMP', 'naiwa-new': 'N1' }
+  });
+  const res = sys.importText(target);
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, '写入失败已回滚');
+  assert.deepEqual(snapshot(customStore), { 'naiwa-a': 'A0', 'naiwa-b': 'B0', 'naiwa-old': 'OLD' });
+  const failIdx = ops.lastIndexOf('set:naiwa-new');
+  assert.ok(failIdx >= 0);
+  const rbOps = ops.slice(failIdx + 1);
+  assert.ok(rbOps.includes('del:naiwa-temp'), 'rollback deletes imported extra key');
+  assert.ok(rbOps.indexOf('del:naiwa-temp') < rbOps.indexOf('set:naiwa-a'), 'deletes extras BEFORE restoring preEntries');
+
+  // 2. Persistent write-back failure during rollback -> ok:false and reason notes 部分回滚受限
+  const persistFail = new MapStorage({ 'naiwa-a': 'A0', 'naiwa-b': 'B0' }, (k) => k === 'naiwa-a');
+  const sysP = createSaveSystem(persistFail);
+  const targetP = sysP.encodeEnvelope({
+    format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 1,
+    entries: { 'naiwa-a': 'A1' }
+  });
+  const resP = sysP.importText(targetP);
+  assert.equal(resP.ok, false);
+  assert.match(resP.reason, /部分回滚受限/, `reason must note partial rollback restriction: ${resP.reason}`);
+
+  // 3. undoLastImport partial rollback also reports 部分回滚受限
+  const snapUndo = sysP.encodeEnvelope({
+    format: 'naiwa-save', schema: 2, appVersion: '1.7.0', createdAt: 1,
+    entries: { 'naiwa-a': 'OLD_A' }
+  });
+  const undoFailStore = new MapStorage({ 'naiwa-a': 'CUR_A', 'naiwa-import-undo': snapUndo }, (k) => k === 'naiwa-a');
+  const resU = createSaveSystem(undoFailStore).undoLastImport();
+  assert.equal(resU.ok, false);
+  assert.match(resU.reason, /部分回滚受限/);
 });
 
 test('group 5: backup rotation, health restore from latest/prev, quarantine without backup, idempotent bootstrap', () => {
