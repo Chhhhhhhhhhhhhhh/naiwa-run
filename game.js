@@ -28,6 +28,34 @@ function nextSeedRand() {
 const sRand = (a, b) => a + nextSeedRand() * (b - a);
 const sChance = p => nextSeedRand() < p;
 const sPick = arr => arr[Math.floor(nextSeedRand() * arr.length)];
+// 位置哈希纯函数：装饰街景专用，不消耗赛道 rngState，菜单停留时长/帧率不影响同种子玩法路线
+function posRand01(salt, posInt) {
+  let h = (0x811c9dc5 ^ (G.runSeedBase || 0)) >>> 0;
+  const s = String(salt);
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  h = Math.imul(h ^ (posInt | 0), 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function resolveGameMode() {
+  if (challengeState.active) return 'classic';
+  try {
+    const q = new URLSearchParams(location.search);
+    const m = q.get('mode');
+    if (m === 'classic' || m === 'director') return m;
+    const saved = localStorage.getItem('naiwa-play-mode');
+    if (saved === 'classic' || saved === 'director') return saved;
+  } catch (e) {}
+  return 'director';
+}
+function assignOpenLane(nextX) {
+  const prev = G.openLane;
+  G.openLane = nextX;
+  if (prev === nextX) return;
+  const until = G.distance + Math.max(32, runningSpeed(G.distance) * 1.35);
+  G.directorReservedLanes.push({ x: prev, untilPos: until });
+  if (Math.abs(prev - nextX) > 3) G.directorReservedLanes.push({ x: 0, untilPos: G.distance + Math.max(38, runningSpeed(G.distance) * 1.45) });
+}
 const CHALLENGE_PARAMS = (() => {
   try {
     const q = new URLSearchParams(location.search);
@@ -44,6 +72,7 @@ const challengeState = {
   target: CHALLENGE_PARAMS.target || 0,
 };
 const haptic = pattern => {
+  if (typeof DirectorSys !== 'undefined' && !DirectorSys.hapticsEnabled()) return;
   if (handheld && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try { navigator.vibrate(pattern); } catch (e) {}
   }
@@ -132,7 +161,7 @@ const HARD_TRUCK_LAYOUTS = [
   { route: [['longramptruck', 0], ['longtruck', 1]], parallel: 'truck' },
   { route: [['ramptruck', 0], ['longtruck', 0]], parallel: 'longtruck' },
 ];
-const STREET_TOP = { alarm: 0.7, gang: 0.7, chalk: 0.72, bing: 2.3, thanos: 2.25, emo: 2.28, phone: 2.3 };
+const STREET_TOP = { alarm: 0.7, gang: 0.7, chalk: 0.72, bing: 2.3, thanos: 2.25, emo: 2.28, phone: 2.3, parcel: 0.65, ironbox: 0.8 };
 const AIR_FLIP_DUR = 0.62; // 一次跳跃的滞空时间，正好转满一圈
 const SLIDE_DURATION = 0.75;
 const SPRINT_DURATION = 7.0;
@@ -175,7 +204,7 @@ if (gfxToggleBtn) {
   });
 }
 const achRecord = (ev, payload) => {
-  if (DEBUG_START_DIST > 0) return; // ?start= 调试空降模式不写入成就/商店/最佳纪录
+  if (DEBUG_START_DIST > 0 || G.debugRun) return; // ?start= 调试空降/测试钩子模式不写入成就/商店/最佳纪录
   if (typeof AchievementSys !== 'undefined') AchievementSys.record(ev, payload);
   if (typeof ShopSys !== 'undefined') {
     if (ev === 'runStart') ShopSys.startRun();
@@ -183,6 +212,20 @@ const achRecord = (ev, payload) => {
     else if (ev === 'runEnd') ShopSys.finishRun(payload?.coins ?? G.coins);
   }
 };
+// 局内奶瓶与商店钱包统一入口（与单颗拾取 achRecord('coin') 严格区分，杜绝重复或漏加）
+function grantRunBottles(n, options = {}) {
+  const amount = Math.floor(Number(n) || 0);
+  if (amount <= 0) return;
+  const walletOnly = options.walletOnly != null ? !!options.walletOnly : (G.state !== 'play');
+  if (G.debugRun) { if (!walletOnly) G.coins += amount; return; }
+  if (walletOnly) {
+    if (typeof ShopSys !== 'undefined' && ShopSys.addBottles) ShopSys.addBottles(amount, { fromRun: false });
+    return;
+  }
+  G.coins += amount;
+  if (options.countAsPickup === true) achRecord('coin', { amount, bonus: true });
+  else if (typeof ShopSys !== 'undefined' && ShopSys.addBottles) ShopSys.addBottles(amount);
+}
 
 const G = {
   state: 'menu', t: 0, distance: 0, speed: 13, coins: 0, score: 0,
@@ -208,6 +251,9 @@ const G = {
   chalkShots: [], nextChalkPos: OVERDRIVE_START + 85, chalkHintUntil: 0,
   passUsed: false, passGlowUntil: 0, invuln: 0, chalkTeacherT: 0,
   bonusBandSpawned: -1, bandHintUntil: 0,
+  mode: 'director', runPlayTime: 0, debugRun: DEBUG_START_DIST > 0, directorWorldScale: 1,
+  wardCharges: 0, wardProgress: 0, _wardLastDist: 0, comboLockTimer: 0, airJumpsUsed: 0, runId: 0,
+  ghostSavedForRun: false, galaxyMagnetTimer: 0, _parcelCount: 0, runSeedBase: 0, directorReservedLanes: [], debugFreezeSpawn: false, debugNoDraft: false,
   best: Math.max(0, +(safeStoreGet('naiwa-best-distance') || 0) || 0),
 };
 
@@ -662,6 +708,10 @@ function startChase(fromStumble = false) {
   G.chaseTime = 0;
   G.chaseFromStumble = fromStumble;
   G.chaseDuration = fromStumble && G.distance >= OVERDRIVE_START ? CHASE_DURATION_OVERDRIVE : CHASE_DURATION;
+  if (fromStumble && typeof DirectorSys !== 'undefined') {
+    const red = DirectorSys.chaseDurationReduction();
+    if (red > 0) G.chaseDuration = Math.max(2.5, G.chaseDuration - red);
+  }
 }
 function trackRunner() {
   if (G.distance <= chaseTrail[chaseTrail.length - 1].distance) return;
@@ -805,6 +855,7 @@ function acquire(kind, type) {
       ? (type === 'chalk' ? createChalkMesh() : (T ? (T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long)) : Models.obstacle(type)))
       : kind === 'meme' ? Models.memeBall()
       : kind === 'powder' ? Models.milkPowder()
+      : kind === 'pad' ? Models.bouncePad()
       : kind === 'coin' ? Models.coin() : Models.power(type);
   }
   m.rotation.set(0, 0, 0);
@@ -830,7 +881,7 @@ function release(o) {
   (pool[key] = pool[key] || []).push(o.mesh);
 }
 // 开局前把赛道会用到的模型先造好并塞进对象池，跑图过程中不再临时创建几何/材质。
-const PREWARM_OBSTACLES = ['alarm', 'gang', 'bing', 'thanos', 'emo', 'phone'];
+const PREWARM_OBSTACLES = ['alarm', 'gang', 'bing', 'thanos', 'emo', 'phone', 'parcel', 'ironbox'];
 function prewarmPools(progress, ready) {
   const jobs = [];
   const schedule = (key, count, make) => {
@@ -844,6 +895,7 @@ function prewarmPools(progress, ready) {
   schedule('coin:coin', 40, Models.coin);
   schedule('powder:powder', 14, Models.milkPowder);
   for (const type of ['shield', 'sprint', 'magnet']) schedule('power:' + type, 3, () => Models.power(type));
+  schedule('pad:bubblepad', 4, () => Models.bouncePad());
   for (const type of PREWARM_OBSTACLES) schedule('obs:' + type, 3, () => Models.obstacle(type));
   schedule('obs:chalk', 3, createChalkMesh);
   for (const type of Object.keys(TRUCK_TYPES)) {
@@ -1035,7 +1087,7 @@ function spawnConvoy(pos) {
   const { route, parallel } = opening ? OPENING_TRUCK_LAYOUT : nextTruckLayout(overdrive);
   const adjacentTrucks = opening || route.some(([, lane]) => lane === 1);
   const previousLane = G.openLane;
-  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2] && (!adjacentTrucks || x !== 0)));
+  assignOpenLane(sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2] && (!adjacentTrucks || x !== 0))));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const lanes = LANE_X.filter(x => x !== G.openLane);
   if (opening ? lanes[0] !== 0 : sChance(0.5)) lanes.reverse();
@@ -1073,7 +1125,7 @@ function spawnShieldRun(pos) {
 function spawnOncomingWave(pos) {
   // 3000m 狂暴模式专属：来车预警清空路段（必留至少 1 条完全安全通道，绝不与静态障碍穿模）
   const previousLane = G.openLane;
-  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
+  assignOpenLane(sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2])));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const sides = LANE_X.filter(x => x !== G.openLane);
   if (sChance(0.5)) sides.reverse();
@@ -1168,7 +1220,7 @@ function spawnPattern(pos) {
 
   // 让奶瓶始终跟着可通行的车道，每组过去后留出下一次换道的距离。
   const previousLane = G.openLane;
-  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
+  assignOpenLane(sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2])));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const sides = LANE_X.filter(x => x !== G.openLane);
   if (sChance(0.5)) sides.reverse();
@@ -1425,14 +1477,11 @@ const sceneryStreams = [
   ['nextScenery', pos => { spawnScenery(pos); return 14; }],
   ['nextLandmark', spawnLandmarks],
   ['nextCrosswalk', pos => {
-    // 每隔 38–58m 按 65% 概率出现横跨三车道的斑马线（最多连续跳过 1 次，避免久不见）
-    if (G.crosswalkMissed >= 1 || Math.random() < 0.65) {
+    // 位置哈希决定斑马线与间距：纯装饰，不消耗赛道 rngState，也不受菜单停留帧数影响
+    if (posRand01('crosswalk-show', Math.round(pos)) < 0.68) {
       addScenery(Models.crosswalk, 0, pos, 0, 0.028, 1, 'crosswalk');
-      G.crosswalkMissed = 0;
-    } else {
-      G.crosswalkMissed++;
     }
-    return rand(38, 58);
+    return 38 + posRand01('crosswalk-gap', Math.round(pos)) * 20;
   }],
   ['nextLamp', pos => {
     const side = (Math.floor(pos / 16) % 2) ? 1 : -1;
@@ -1444,8 +1493,8 @@ const sceneryStreams = [
     const market = district === DISTRICTS[1];
     G.lastGantry = pos;
     addScenery(() => Models.gantry(district.name, market), 0, pos, 0, 0, 1, `gantry|${district.name}`);
-    // 降低天桥出现频率（约每 165–245m 出现一座，相当于每个街区 1 座地标天桥）
-    return rand(165, 245);
+    // 降低天桥出现频率（约每 165–245m 出现一座，位置哈希确定且不碰赛道 rngState）
+    return 165 + posRand01('gantry-gap', Math.round(pos)) * 80;
   }],
 ];
 
@@ -1464,7 +1513,7 @@ function ensureWorld() {
   }
   if (menu) return;
 
-  if (G.nextSpawn < G.distance + 150) {
+  if (!G.debugFreezeSpawn && G.nextSpawn < G.distance + 150) {
     const fromPos = G.nextSpawn;
     const end = spawnPattern(G.nextSpawn);
     const bBase = bonusBandBase(fromPos);
@@ -1475,7 +1524,8 @@ function ensureWorld() {
       : (end >= OVERDRIVE_START
         ? Math.max(8.4, 9.6 - Math.min(1.2, (end - OVERDRIVE_START) * 0.0005))
         : Math.min(11.5, Math.max(6.4, 5.2 + runningSpeed(end) * 0.22)));
-    G.nextSpawn = end + gap;
+    const gapMult = (typeof DirectorSys !== 'undefined' && !inBandSpawn) ? DirectorSys.spawnGapMult() : 1;
+    G.nextSpawn = end + gap * gapMult;
   }
   spawnAerialPowder();
   purgeBonusBandObstacles();
@@ -1510,6 +1560,7 @@ function popup(text, color = '#fff6e3') {
   setTimeout(() => el.remove(), 1100);
 }
 function burst(x, y, z, color, n = 10, spd = 8, shape = 2, size = 0.24, lifeMax = 0.65, gravity = 18, roadScroll = 0) {
+  if (typeof DirectorSys !== 'undefined') n = Math.max(1, Math.round(n * DirectorSys.particleScale()));
   particleSys.burst(x, y, z, color, n, spd, shape, size, lifeMax, gravity, roadScroll);
 }
 
@@ -1546,10 +1597,11 @@ function makeSkyFlash() {
 
 function hasImpactPower() { return G.sprint > 0 || G.jetDescent > 0 || G.shield > 0 || G.invuln > 0; }
 
-function throwObstacle(obstacle) {
-  if (G.sprint <= 0 && G.jetDescent <= 0 && G.shield > 0) G.shield--;
+function throwObstacle(obstacle, opts = null) {
+  const free = !!(opts && opts.free);
+  if (!free && G.sprint <= 0 && G.jetDescent <= 0 && G.shield > 0) G.shield--;
   obstacle.resolved = true;
-  achRecord('elbow', { type: obstacle.type, isTruck: Boolean(TRUCK_TYPES[obstacle.type]) });
+  if (!free) achRecord('elbow', { type: obstacle.type, isTruck: Boolean(TRUCK_TYPES[obstacle.type]) });
   const { mesh, type, wx, trackPos } = obstacle;
   const center = (STREET_TOP[type] ?? TRUCK.roofHeight) / 2;
   const firstZ = G.distance - trackPos;
@@ -1601,6 +1653,7 @@ function throwObstacle(obstacle) {
   G.bonusScore += G.comboMult * 3;
   G.score = Math.floor(G.distance) + G.bonusScore;
   haptic(15);
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('elbow', { obstacle, opts });
 }
 
 function releaseFlight(flight) {
@@ -1650,7 +1703,7 @@ function addCombo(points) {
   const prevMult = G.comboMult;
   const prevMilestone = Math.floor(G.combo / 25);
   G.combo += points;
-  G.comboTimer = COMBO_WINDOW;
+  G.comboTimer = (typeof DirectorSys !== 'undefined') ? DirectorSys.comboWindow() : COMBO_WINDOW;
   if (G.combo > G.maxCombo) G.maxCombo = G.combo;
   G.comboMult = comboMultFor(G.combo);
   if (G.comboMult > G.maxComboMult) G.maxComboMult = G.comboMult;
@@ -1680,7 +1733,8 @@ function triggerNearMiss() {
   G.nearMissSlow = 0.085;
   G.nearMissCount = (G.nearMissCount || 0) + 1;
   addCombo(2);
-  const pts = 6 * G.comboMult;
+  const nearMult = (typeof DirectorSys !== 'undefined') ? (DirectorSys.getModifiers().nearMissScoreMult || 1) : 1;
+  const pts = Math.round(6 * G.comboMult * nearMult);
   G.bonusScore += pts;
   G.score = Math.floor(G.distance) + G.bonusScore;
   popup(`好险！擦身 +${pts}`, '#8ef0ff');
@@ -1688,11 +1742,12 @@ function triggerNearMiss() {
   AudioSys.chime(1318, 0.1, 0.09, 0.04);
   landingRings.spawn(G.px, G.py, 0, 0x8ef0ff, 1.9, 0.26);
   haptic(12);
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('nearMiss');
 }
 function checkNearMisses() {
   if (G.state !== 'play' || G.sprint > 0) return;
   for (const o of G.objects) {
-    if (o.kind !== 'obs' || o.resolved || o.destroyed || o.chalkPending || o._nmChecked) continue;
+    if (o.kind !== 'obs' || o.resolved || o.destroyed || o.chalkPending || o._nmChecked || o.type === 'parcel') continue;
     const z = o.trackPos - G.distance;
     if (z > -1.42) continue;
     o._nmChecked = true;
@@ -1778,10 +1833,12 @@ function applySkinPerks() {
   if (skins.glasses) {
     G.magnet = Math.max(G.magnet || 0, 4.5);
     G.magnetMax = Math.max(G.magnetMax || 8, 8);
-    setTimeout(() => { if (G.state === 'play') popup('🕶️ 墨镜加持：开局磁吸！', '#8fe8ff'); }, 900);
+    const runAt = G.runId;
+    setTimeout(() => { if (G.state === 'play' && G.runId === runAt) popup('🕶️ 墨镜加持：开局磁吸！', '#8fe8ff'); }, 900);
   }
   if (skins.crown) {
-    setTimeout(() => { if (G.state === 'play') popup('👑 皇冠加持：连击上限 ×5！', '#ffe066'); }, 1850);
+    const runAt = G.runId;
+    setTimeout(() => { if (G.state === 'play' && G.runId === runAt) popup('👑 皇冠加持：连击上限 ×5！', '#ffe066'); }, 1850);
   }
 }
 function tryPassSave() {
@@ -1818,6 +1875,7 @@ function moveLane(dir) {
   G.speedPulse = Math.max(G.speedPulse, 0.24);
   AudioSys.dash(); AudioSys.fastSay('闪身步!'); popup('闪身步!', '#8fe8ff');
   achRecord('laneMove');
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('laneMove');
 }
 function doJump() {
   if (G.sprint > 0) return;
@@ -1825,6 +1883,7 @@ function doJump() {
     if (G.coyote > 0 && !G.jumping) {
       G.coyote = 0; // 土狼时间起跳
     } else {
+      if (typeof DirectorSys !== 'undefined' && DirectorSys.tryDoubleJump()) return;
       // 跳跃缓冲：滞空时提前按跳，落地瞬间自动起跳（最长保留 0.12s）
       G.jumpBuffer = JUMP_BUFFER_TIME;
       return;
@@ -1833,20 +1892,23 @@ function doJump() {
   G.jumpBuffer = 0;
   G.coyote = 0;
   if (G.sliding > 0) G.sliding = 0; // 跳跃可取消奶蛋出击
-  G.vy = JUMP_V; G.airTime = 0; G.jumpFrom = G.py;
+  const jumpFactor = (typeof DirectorSys !== 'undefined') ? DirectorSys.jumpVyFactor() : 1;
+  G.vy = JUMP_V * jumpFactor; G.airTime = 0; G.jumpFrom = G.py;
   G.grounded = false; G.jumping = true;
   AudioSys.jump(); AudioSys.fastSay('中国人能飞'); popup('中国人能飞!', '#ffd93f');
   achRecord('jump');
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('jump', { isDoubleJump: false });
 }
 function doSlide() {
   if (G.sprint > 0 || G.sliding > 0 || G.pendingSlide) return;
   G.jumpBuffer = 0; // 主动滑铲取消待起跳的缓冲
   const airSlam = !G.grounded;
-  if (G.grounded) G.sliding = SLIDE_DURATION;
+  if (G.grounded) G.sliding = (typeof DirectorSys !== 'undefined') ? DirectorSys.slideDuration() : SLIDE_DURATION;
   else { G.vy = -24; G.pendingSlide = true; }
   G.rollTime = 0;
   AudioSys.slide(); AudioSys.fastSay('奶蛋出击!'); popup('奶蛋出击!', '#ffd93f');
   achRecord('slide', { airSlam });
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('slide');
 }
 
 /* ---------- 碰撞与结算 ---------- */
@@ -1857,6 +1919,7 @@ function bodyMotion(name, duration) {
 
 function crash() {
   if (G.state !== 'play') return;
+  if (typeof DirectorSys !== 'undefined' && DirectorSys.tryWardSave()) return;
   if (tryPassSave()) { breakCombo(); return; }
   breakCombo();
   G.jumpBuffer = 0;
@@ -1925,6 +1988,7 @@ function showGameOver() {
   stage.dataset.comboMult = '1';
   const isRecord = DEBUG_START_DIST === 0 && G.score > G.best;
   if (isRecord) { G.best = G.score; safeStoreSet('naiwa-best-distance', String(G.best)); }
+  if (typeof DirectorSys !== 'undefined') DirectorSys.finalizeRun();
   if (!G.runSettled) {
     G.runSettled = true;
     achRecord('runEnd', { distance: G.score, coins: G.coins, caught: true, hitType: G.lastHitType, isRecord });
@@ -1943,6 +2007,8 @@ function showGameOver() {
   setTxt('final-combo', G.maxCombo || 0);
   setTxt('final-nearmiss', G.nearMissCount || 0);
   setTxt('final-elbows', G.elbowCount || 0);
+  try { setTxt('final-total-coins', (typeof ShopSys !== 'undefined' && ShopSys.getBottles) ? ShopSys.getBottles() : G.coins); } catch (e) {}
+  if (typeof DirectorSys !== 'undefined') DirectorSys.fillRecap();
   const restartBtn = document.getElementById('btn-restart');
   if (restartBtn) restartBtn.textContent = challengeState.active ? '重跑此路线' : '再来一局';
   const chRes = document.getElementById('challenge-result');
@@ -1970,7 +2036,10 @@ function showGameOver() {
 }
 function collectCoin(o, at, fromMagnet = false) {
   const prev = G.coins;
-  const gain = (G.doubleMilk ? 2 : 1) * (G.distance >= OVERDRIVE_START ? 2 : 1);
+  const baseGain = (G.doubleMilk ? 2 : 1) * (G.distance >= OVERDRIVE_START ? 2 : 1);
+  const coinCtx = (typeof DirectorSys !== 'undefined') ? DirectorSys.getCoinContext() : { greedyLevel: 0, outerBonusLaneX: null };
+  const outerBonus = (coinCtx.outerBonusLaneX != null && o.kind === 'coin' && Math.abs(o.wx - coinCtx.outerBonusLaneX) < 0.6) ? baseGain : 0;
+  const gain = Math.round(baseGain * (1 + 0.5 * (coinCtx.greedyLevel || 0))) + outerBonus;
   o.resolved = true; G.coins += gain;
   addCombo(1);
   AudioSys.coin();
@@ -1979,6 +2048,7 @@ function collectCoin(o, at, fromMagnet = false) {
   burst(p.x, p.y, p.z, 0xffdf59, 4, 6.2, 1, 0.30, 0.52, 8);
   if (Math.floor(prev / 10) < Math.floor(G.coins / 10)) { AudioSys.say('666!', 1.5); popup(`666! ${G.coins} 奶币`, '#ffd93f'); }
   achRecord('coin', { amount: gain, fromMagnet });
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('coin');
 }
 function collectPowder(o, at, fromMagnet = false) {
   const prev = G.coins;
@@ -1993,6 +2063,7 @@ function collectPowder(o, at, fromMagnet = false) {
   popup(`金装奶粉 +${gain} 🍼`, '#ffe066');
   if (Math.floor(prev / 10) < Math.floor(G.coins / 10)) AudioSys.say('666!', 1.5);
   achRecord('powder', { amount: gain, fromMagnet });
+  if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('powder');
 }
 function collectMeme(o) {
   const gain = (G.doubleMilk ? 10 : 5) * (G.distance >= OVERDRIVE_START ? 2 : 1);
@@ -2059,18 +2130,19 @@ function applyPower(o) {
 function hitObstacle(o) {
   if (G.invuln > 0) {
     if (!TRUCK_TYPES[o.type]) throwObstacle(o);
-    return;
+    return true;
   }
+  if (typeof DirectorSys !== 'undefined' && DirectorSys.tryWardSave()) return true;
   // 小障碍碎掉，货车仍然留在赛道上。
   if (!TRUCK_TYPES[o.type]) { o.resolved = true; o.destroyed = true; }
   breakCombo();
   G.jumpBuffer = 0;
   haptic([22, 30, 25]);
   G.lastHitType = o.type;
-  if (G.grace > 0) { crash(); return; }
+  if (G.grace > 0) { crash(); return true; }
   const over = G.distance >= OVERDRIVE_START;
   G.grace = over ? OVERDRIVE_GRACE : 5; G.shake = 0.7;
-  bodyMotion('Stumble', 0.48);
+  bodyMotion('Stumble', 0.48 * ((typeof DirectorSys !== 'undefined') ? DirectorSys.stumbleDurationMult() : 1));
   startChase(true);
   burst(G.px, G.py + 1, 0, 0xffb03f, 16, 10.5, 3, 0.28, 0.58, 18);
   burst(G.px, G.py + 1.25, 0, 0xff5c5c, 10, 8.2, 1, 0.30, 0.52, 14);
@@ -2078,6 +2150,7 @@ function hitObstacle(o) {
   AudioSys.smash(); AudioSys.say('豆包老师来了!', 0);
   popup(over ? '🔥 狂暴警报！8 秒内别再撞！' : '快跑！5 秒内别再撞！', over ? '#ff6b4a' : '#ff9fcf');
   achRecord('stumble', { type: o.type });
+  return false;
 }
 function checkCollisions() {
   for (const o of G.objects) {
@@ -2086,8 +2159,11 @@ function checkCollisions() {
     if (isCollectible && o.pull) continue;
     const z = o.trackPos - G.distance;
     // 磁铁：同高度区间的奶瓶/空中奶粉划弧线飞向奶娃
-    const magRange = shopMods().magnetRange;
-    if (isCollectible && G.magnet > 0 && z > 0 && z < magRange && Math.abs(G.py - (o.baseY || 0)) < 5.5) {
+    const dirMag = (typeof DirectorSys !== 'undefined') ? DirectorSys.effectiveMagnetRange() : 0;
+    const magRange = Math.max(shopMods().magnetRange, dirMag);
+    const magnetActive = G.magnet > 0 || dirMag > 0;
+    const magnetHeight = (G.galaxyMagnetTimer || 0) > 0 ? 9 : 5.5;
+    if (isCollectible && magnetActive && z > 0 && z < magRange && Math.abs(G.py - (o.baseY || 0)) < magnetHeight) {
       o.pull = true; o.pullT = 0;
       o.pullX0 = o.wx; o.pullY0 = (o.baseY || 0) + (o.kind === 'powder' ? 0.75 : 0.6); o.pullZ0 = -z;
       continue;
@@ -2098,10 +2174,26 @@ function checkCollisions() {
     else if (o.kind === 'powder') { if (Math.abs(G.py - (o.baseY || JETPACK_ALTITUDE)) < 1.55) collectPowder(o); }
     else if (o.kind === 'power') { if (Math.abs(G.py - (o.baseY || 0)) < 1.2) applyPower(o); }
     else if (o.kind === 'meme') { if (Math.abs(G.py - (o.baseY || 0)) < 1.3) collectMeme(o); }
+    else if (o.kind === 'pad') {
+      if (Math.abs(o.wx - G.px) <= 1.05 && G.py < 0.7 && typeof DirectorSys !== 'undefined' && DirectorSys.triggerBouncePad(o)) {
+        o.resolved = true;
+        o.mesh.visible = false;
+      }
+      continue;
+    }
     else {
       const top = STREET_TOP[o.type] ?? TRUCK.roofHeight;
       if (G.py >= top - FLOOR_EPSILON) continue;
-      if (o.type === 'bing' && (G.sliding > 0 || G.pendingSlide)) { o.resolved = true; achRecord('bingSlide'); }
+      if (o.type === 'parcel') {
+        o.resolved = true; o.destroyed = true;
+        o.mesh.visible = false;
+        if (typeof DirectorSys !== 'undefined') DirectorSys.onParcelSmash(o);
+        continue;
+      }
+      if (o.type === 'bing' && (G.sliding > 0 || G.pendingSlide)) {
+        o.resolved = true; achRecord('bingSlide');
+        if (typeof DirectorSys !== 'undefined') { const b = DirectorSys.bingSlideBonus(); if (b > 0) { G.bonusScore += b; G.score = Math.floor(G.distance) + G.bonusScore; popup(`画饼穿洞 +${b}`, '#ffe066'); } DirectorSys.onAction('bingSlide'); }
+      }
       else if (hasImpactPower()) throwObstacle(o);
       else hitObstacle(o);
       if (G.state !== 'play') break;
@@ -2134,9 +2226,10 @@ function entersFromAbove(surface, lastDistance, lastX, dt, nextVY) {
   const truck = surface.truck;
   const spec = TRUCK_TYPES[truck.type];
   const deckStart = truck.trackPos - spec.half;
+  const gNow = GRAVITY * ((typeof DirectorSys !== 'undefined') ? DirectorSys.gravityFactor() : 1);
   const feetAt = progress => {
     const t = dt * progress;
-    return G.py + G.vy * t - 0.5 * GRAVITY * t * t;
+    return G.py + G.vy * t - 0.5 * gNow * t * t;
   };
   if (spec.ramp && lastDistance <= deckStart) {
     const slope = surfaceContactRange(lastDistance, lastX, deckStart - TRUCK.rampLength, deckStart,
@@ -2166,6 +2259,7 @@ function landPlayer() {
   G.vy = 0;
   G.airTime = 0;
   G.grounded = true;
+  G.airJumpsUsed = 0;
   if (G.state === 'play') {
     const truck = G.surface?.truck ?? null;
     if (truck) {
@@ -2174,6 +2268,7 @@ function landPlayer() {
         addCombo(3);
         G.bonusScore += G.comboMult * 2;
         achRecord('roofLand', { truck });
+        if (typeof DirectorSys !== 'undefined') DirectorSys.onAction('roofLand', { truck });
       }
     } else if (G.lastRoofTruck !== null) {
       G.lastRoofTruck = null;
@@ -2192,9 +2287,9 @@ function landPlayer() {
   G.jumping = false;
   if (G.pendingSlide) {
     G.pendingSlide = false;
-    G.sliding = SLIDE_DURATION;
+    G.sliding = (typeof DirectorSys !== 'undefined') ? DirectorSys.slideDuration() : SLIDE_DURATION;
   }
-  G.coyote = COYOTE_TIME;
+  G.coyote = (typeof DirectorSys !== 'undefined') ? DirectorSys.coyoteTime() : COYOTE_TIME;
   if (G.jumpBuffer > 0 && G.state === 'play' && G.sprint <= 0) {
     G.jumpBuffer = 0;
     doJump();
@@ -2210,8 +2305,8 @@ function handleTruckContact(truck, lastDistance, lastX) {
     hitObstacle(truck);
     return;
   }
-  hitObstacle(truck);
-  if (G.state === 'play') {
+  if (hitObstacle(truck) || G.state !== 'play') return;
+  {
     let lane = -1, nearest = Infinity;
     for (let i = 0; i < LANE_X.length; i++) {
       const distance = Math.abs(LANE_X[i] - lastX);
@@ -2254,7 +2349,7 @@ function advancePlayer(dt, speed) {
     // 在 120Hz 物理子步内同步推进迎面驶来的动态货车，高速对向交汇零穿模
     for (const o of G.objects) {
       if (o.oncoming && !o.resolved && o.trackPos - G.distance < 115) {
-        o.trackPos -= o.moveSpeed * step;
+        o.trackPos -= o.moveSpeed * step * ((typeof DirectorSys !== 'undefined') ? DirectorSys.worldScale() : 1);
       }
     }
 
@@ -2271,10 +2366,11 @@ function advancePlayer(dt, speed) {
       continue;
     }
 
-    const effGrav = G.jetDescent > 0 ? GRAVITY * 0.65 : GRAVITY;
+    const effGrav = G.jetDescent > 0 ? GRAVITY * 0.65 : GRAVITY * ((typeof DirectorSys !== 'undefined') ? DirectorSys.gravityFactor() : 1);
     const rawVY = G.vy - effGrav * step;
     const nextVY = G.jetDescent > 0 ? Math.max(-15, rawVY) : rawVY;
-    const nextY = G.py + ((G.vy + nextVY) * 0.5) * step;
+    let nextY = G.py + ((G.vy + nextVY) * 0.5) * step;
+    if (nextY > 7.2 && G.sprint <= 0) { nextY = 7.2; if (G.vy > 0) { G.vy = 0; } }
     // 撞飞的货车立即退出碰撞，随后用相同的移动步继续判定脚下。
     while (true) {
       const surface = getTruckSurface(G.distance, G.px);
@@ -2302,7 +2398,7 @@ function advancePlayer(dt, speed) {
         setPlayerSurface(surface);
         G.grounded = false;
         G.py = nextY;
-        G.vy = nextVY;
+        G.vy = (nextY >= 7.2 && nextVY > 0) ? 0 : nextVY;
         G.airTime += step;
       }
       break;
@@ -2342,6 +2438,7 @@ function update(dt) {
     return;
   }
 
+  if (G.state === 'play' && typeof DirectorSys !== 'undefined') DirectorSys.updatePlay(dt);
   let simDt = dt;
   if (G.hitStop > 0) {
     G.hitStop = Math.max(0, G.hitStop - dt);
@@ -2354,10 +2451,12 @@ function update(dt) {
   }
   if (G.nearMissCooldown > 0) G.nearMissCooldown = Math.max(0, G.nearMissCooldown - dt);
   G.jumpBuffer = Math.max(0, G.jumpBuffer - simDt);
-  G.coyote = G.grounded ? COYOTE_TIME : Math.max(0, G.coyote - simDt);
+  G.coyote = G.grounded ? ((typeof DirectorSys !== 'undefined') ? DirectorSys.coyoteTime() : COYOTE_TIME) : Math.max(0, G.coyote - simDt);
   G.phase += simDt * G.speed * 1.15;
   G.speed = runningSpeed(G.distance);
-  const eff = G.speed * (G.sprint > 0 ? JETPACK_SPEED_MULT : 1);
+  const eff = G.sprint > 0
+    ? G.speed * JETPACK_SPEED_MULT
+    : Math.min(35.5, G.speed * ((typeof DirectorSys !== 'undefined') ? DirectorSys.speedFactor() : 1)) * ((typeof DirectorSys !== 'undefined') ? DirectorSys.worldScale() : 1);
   if (G.sliding > 0) G.sliding = Math.max(0, G.sliding - simDt);
   if (G.sliding > 0 || G.pendingSlide) G.rollTime += simDt;
   const wasSprinting = G.sprint > 0;
@@ -2409,8 +2508,12 @@ function update(dt) {
   if (G.grace > 0) G.grace = Math.max(0, G.grace - simDt);
   if (G.invuln > 0) G.invuln = Math.max(0, G.invuln - simDt);
   if (G.combo > 0) {
-    G.comboTimer -= simDt;
-    if (G.comboTimer <= 0) breakCombo();
+    if (G.comboLockTimer > 0) {
+      G.comboTimer = Math.max(G.comboTimer, 0.05);
+    } else {
+      G.comboTimer -= simDt;
+      if (G.comboTimer <= 0) breakCombo();
+    }
   }
   if (shopSkins().pass) {
     G.passSparkT = (G.passSparkT || 0) - simDt;
@@ -2807,7 +2910,7 @@ function updateEffects(dt) {
     return;
   }
   // 平方创伤阻尼震屏：更有重量与弹性，不生硬抖动
-  const tr = G.shake * G.shake;
+  const tr = G.shake * G.shake * ((typeof DirectorSys !== 'undefined') ? DirectorSys.shakeScale() : 1);
   const shx = tr > 0 ? (Math.sin(G.t * 47) * 0.65 + Math.cos(G.t * 73) * 0.35) * tr * 0.55 : 0;
   const shy = tr > 0 ? (Math.cos(G.t * 53) * 0.65 + Math.sin(G.t * 81) * 0.35) * tr * 0.40 : 0;
   const shRoll = tr > 0 ? Math.sin(G.t * 61) * tr * 0.042 : 0;
@@ -3092,6 +3195,13 @@ function resetGame(keepScenery = false) {
   });
   activeTouch = null;
   stage.dataset.comboMult = '1';
+  Object.assign(G, {
+    mode: resolveGameMode(), runPlayTime: 0, debugRun: DEBUG_START_DIST > 0, directorWorldScale: 1,
+    wardCharges: 0, wardProgress: 0, _wardLastDist: 0, comboLockTimer: 0, airJumpsUsed: 0,
+    ghostSavedForRun: false, galaxyMagnetTimer: 0, _parcelCount: 0, runSeedBase: runSeed, directorReservedLanes: [],
+  });
+  G.runId = (G.runId || 0) + 1;
+  if (typeof DirectorSys !== 'undefined') DirectorSys.reset(G.mode, runSeed);
 }
 function applyRunLoadout() {
   if (typeof ShopSys === 'undefined' || typeof ShopSys.consumeRunLoadout !== 'function') return;
@@ -3421,6 +3531,7 @@ function randomizePause() {
   if (quip) quip.textContent = '';
 }
 function showMenu() {
+  if (typeof DirectorSys !== 'undefined') DirectorSys.finalizeRun();
   achRecord('runAbort');
   if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen()) AchievementSys.closeModal();
   if (typeof ShopSys !== 'undefined') {
@@ -3452,6 +3563,7 @@ function pauseToMenu() {
 /* ---------- 输入 ---------- */
 window.addEventListener('keydown', e => {
   const k = e.key;
+  if (typeof DirectorSys !== 'undefined' && DirectorSys.handleKeyDown(e)) return;
   if (k === 'm' || k === 'M') { if (!e.repeat) toggleMute(); return; }
   if (posterModalOpen) {
     if (k === 'Escape' && !e.repeat) { e.preventDefault(); closePosterModal(); }
@@ -3484,6 +3596,8 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (G.state !== 'play') return;
+  if (k === 'e' || k === 'E' || k === 'q' || k === 'Q') { if (!e.repeat && typeof DirectorSys !== 'undefined') DirectorSys.tryActivateSkill(); return; }
+  if (e.repeat && ['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(k)) return;
   if (k === 'ArrowLeft' || k === 'a' || k === 'A') moveLane(-1);
   else if (k === 'ArrowRight' || k === 'd' || k === 'D') moveLane(1);
   else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') doJump();
@@ -3876,14 +3990,15 @@ function loop(now) {
     document.body.classList.toggle('in-run', bodyInRun);
   }
   // 手机端动态分辨率调节：帧率偏低时自动降内部分辨率保流畅，富余时再回升
-  if (handheld && inRunNow && rawDeltaMs > 0 && rawDeltaMs < 180) {
+  const autoQualityOn = (typeof DirectorSys !== 'undefined') ? DirectorSys.autoQualityEnabled() : false;
+  if (autoQualityOn && inRunNow && rawDeltaMs > 0 && rawDeltaMs < 180) {
     perfAccumMs += rawDeltaMs;
     perfFrameCount++;
     if (perfAccumMs >= 1400 && perfFrameCount >= 8) {
       const avgMs = perfAccumMs / perfFrameCount;
       const prevScale = dynPixelScale;
-      if (avgMs > 29 && dynPixelScale > 0.62) dynPixelScale = Math.max(0.62, +(dynPixelScale - 0.14).toFixed(2));
-      else if (avgMs < 19.5 && dynPixelScale < 1) dynPixelScale = Math.min(1, +(dynPixelScale + 0.08).toFixed(2));
+      if (avgMs > 23.8 && dynPixelScale > 0.65) dynPixelScale = Math.max(0.65, +(dynPixelScale - 0.10).toFixed(2));
+      else if (avgMs < 18.2 && dynPixelScale < 1) dynPixelScale = Math.min(1, +(dynPixelScale + 0.06).toFixed(2));
       if (dynPixelScale !== prevScale) resize();
       perfAccumMs = 0; perfFrameCount = 0;
     }
@@ -3908,7 +4023,7 @@ function loop(now) {
     }
     needsRender = false;
   } else {
-    if (G.state !== 'pause' && G.state !== 'over') {
+    if (G.state !== 'pause' && G.state !== 'over' && G.state !== 'draft') {
       update(dt);
       const chaserSurface = updateChaser(dt);
       updateActorShadows(chaserSurface);
@@ -3933,10 +4048,165 @@ function loop(now) {
       needsRender = false;
     }
   }
+  if (typeof DirectorSys !== 'undefined') DirectorSys.updateVisuals(dt);
+  pollGamepad();
   if (!artLoadScheduled) {
     artLoadScheduled = true;
     requestAnimationFrame(() => setTimeout(loadGameArt, 0));
   }
 }
+
+/* ---------- 导演模式宿主桥接 / 手柄 / 调试桥 ---------- */
+function spawnSafeCoin(laneX, pos, y) {
+  for (const o of G.objects) {
+    if (o.resolved || o.destroyed) continue;
+    if (Math.abs(o.trackPos - pos) > 1.7) continue;
+    if (Math.abs(o.wx - laneX) > 1.3) continue;
+    if (o.kind === 'coin' || o.kind === 'powder' || o.kind === 'power' || o.kind === 'meme' || o.kind === 'pad') continue;
+    if (o.kind === 'obs' && (o.type === 'parcel' || o.type === 'bubblepad')) continue;
+    if (TRUCK_TYPES[o.type]) { const back = truckEnd(o); if (pos > o.trackPos - 5.5 && pos < back + 2) return false; continue; }
+    return false;
+  }
+  addCoin(laneX, pos, y);
+  return true;
+}
+function addBubblePad(laneX, pos) {
+  const pad = { kind: 'pad', type: 'bubblepad', wx: laneX, trackPos: pos, resolved: false, seed: Math.random() * 10, mesh: acquire('pad', 'bubblepad') };
+  G.objects.push(pad);
+  return pad;
+}
+function releaseObject(o) {
+  const i = G.objects.indexOf(o);
+  if (i >= 0) G.objects.splice(i, 1);
+  release(o);
+}
+function clearNearColliders(radius = 6, halfW = 1.5) {
+  for (let i = G.objects.length - 1; i >= 0; i--) {
+    const o = G.objects[i];
+    if (!o || o.resolved || TRUCK_TYPES[o.type]) continue;
+    if (o.kind !== 'obs' && o.kind !== 'pad') continue;
+    if (Math.abs(o.trackPos - G.distance) < radius && Math.abs(o.wx - G.px) < halfW) {
+      o.resolved = true; o.destroyed = true;
+      G.objects.splice(i, 1);
+      release(o);
+    }
+  }
+}
+let gpLatchL = false, gpLatchR = false, gpPrevBtn = {};
+function pollGamepad() {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+  let gp = null;
+  try { const pads = navigator.getGamepads(); for (const p of pads) { if (p && p.connected) { gp = p; break; } } } catch (e) { return; }
+  if (!gp) return;
+  const ax = (gp.axes && gp.axes.length) ? gp.axes[0] : 0;
+  const B = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  const dL = B(14), dR = B(15);
+  const canAct = G.state === 'play' && typeof DirectorSys !== 'undefined' && !DirectorSys.isModalOpen() && !DirectorSys.isDraftOpen();
+  const lDown = ax < -0.5 || dL, rDown = ax > 0.5 || dR;
+  if (lDown) { if (!gpLatchL) { gpLatchL = true; if (canAct) moveLane(-1); } } else if (ax > -0.25 && !dL) gpLatchL = false;
+  if (rDown) { if (!gpLatchR) { gpLatchR = true; if (canAct) moveLane(1); } } else if (ax < 0.25 && !dR) gpLatchR = false;
+  const edge = (i, fn) => { const now = B(i); if (now && !gpPrevBtn[i] && canAct) fn(); gpPrevBtn[i] = now; };
+  edge(0, doJump);
+  edge(1, doSlide);
+  edge(2, () => DirectorSys.tryActivateSkill());
+  edge(5, () => DirectorSys.tryActivateSkill());
+  const startNow = B(9);
+  if (startNow && !gpPrevBtn[9]) { if (G.state === 'play' || G.state === 'pause') togglePause(); }
+  gpPrevBtn[9] = startNow;
+}
+
+if (typeof DirectorSys !== 'undefined') {
+  DirectorSys.attach({
+    G, scene, models: Models, audio: AudioSys, STREET_TOP, LANE_X,
+    popup, burst, haptic, addObs, addCoin, addCombo, grantRunBottles, achRecord, throwObstacle, releaseObject,
+    spawnSafeCoin, addBubblePad, clearNearColliders, bodyMotion, runningSpeed, truckEnd, shopMods, inBonusBand,
+    ring: (x, y, z, color, radius, life) => landingRings.spawn(x, y, z, color, radius, life),
+    clearActiveTouch: () => { activeTouch = null; },
+    resetLastTime: () => { lastTime = performance.now(); },
+    setNeedsRender: () => { needsRender = true; },
+    gravity: () => GRAVITY,
+    isTruck: type => Boolean(TRUCK_TYPES[type]),
+    isChallenge: () => challengeState.active,
+    isDebug: () => DEBUG_START_DIST > 0 || G.debugRun,
+  });
+}
+window.NaiwaGameBridge = {
+  getState: () => G.state,
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.7.0',
+  isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
+};
+// 测试专用钩子：仅 http + 127.0.0.1/localhost + ?test=1 + 非桌面桥 + 非 Capacitor 原生环境才挂载
+const NAIWA_TEST_ENV = (() => {
+  try {
+    if (location.protocol !== 'http:') return false;
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return false;
+    if (new URLSearchParams(location.search).get('test') !== '1') return false;
+    if (window.NaiwaDesktop) return false;
+    if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) return false;
+    return true;
+  } catch (e) { return false; }
+})();
+if (NAIWA_TEST_ENV) {
+  window.__NAIWA_TEST__ = {
+    snapshot() {
+      const dir = DirectorSys._debugState();
+      const counts = {};
+      for (const o of G.objects) { const k = o.kind + ':' + o.type; counts[k] = (counts[k] || 0) + 1; }
+      return {
+        state: G.state, distance: G.distance, speed: G.speed, coins: G.coins, score: G.score, best: G.best,
+        lane: G.lane, px: G.px, py: G.py, vy: G.vy, grounded: G.grounded, jumping: G.jumping,
+        sliding: G.sliding, pendingSlide: G.pendingSlide, shield: G.shield, magnet: G.magnet, sprint: G.sprint,
+        jetDescent: G.jetDescent, invuln: G.invuln, grace: G.grace, chaseActive: G.chaseActive, combo: G.combo,
+        comboMult: G.comboMult, comboTimer: G.comboTimer, maxCombo: G.maxCombo, bonusScore: G.bonusScore,
+        mode: G.mode, runPlayTime: G.runPlayTime, seed: G.seed, debugRun: G.debugRun, directorWorldScale: G.directorWorldScale,
+        airJumpsUsed: G.airJumpsUsed, wardCharges: G.wardCharges, comboLockTimer: G.comboLockTimer,
+        openLane: G.openLane, nextSpawn: G.nextSpawn, objectCounts: counts, director: dir,
+        wallet: (typeof ShopSys !== 'undefined' && ShopSys.getBottles) ? ShopSys.getBottles() : null,
+        stats: (typeof AchievementSys !== 'undefined' && AchievementSys.getState) ? AchievementSys.getState().stats : null,
+        unlockedCount: (typeof AchievementSys !== 'undefined' && AchievementSys.getState) ? Object.keys(AchievementSys.getState().unlocked).length : null,
+      };
+    },
+    setDebug(v = true) { G.debugRun = !!v; },
+    freezeSpawn(v = true) { G.debugFreezeSpawn = !!v; if (v) { for (let i = G.objects.length - 1; i >= 0; i--) { const o = G.objects[i]; if (o && !TRUCK_TYPES[o.type]) { release(o); G.objects.splice(i, 1); } } } },
+    noDraft(v = true) { G.debugNoDraft = !!v; },
+    setInvuln(sec = 999) { G.invuln = Number(sec) || 0; },
+    jumpToDistance(d) {
+      G.debugRun = true;
+      for (let i = G.objects.length - 1; i >= 0; i--) { const o = G.objects[i]; if (o && !TRUCK_TYPES[o.type]) { release(o); G.objects.splice(i, 1); } }
+      G.distance = Math.max(0, Number(d) || 0);
+      G.score = Math.floor(G.distance) + G.bonusScore;
+      G.lane = 1; G.px = 0;
+      G.py = 0; G.vy = 0; G.grounded = true; G.jumping = false; G.sliding = 0; G.pendingSlide = false;
+      G.surface = null; G.support = 0; G.airJumpsUsed = 0; G.jumpBuffer = 0; G.coyote = COYOTE_TIME;
+      G.nextSpawn = G.distance + 16;
+      G.nextConvoy = G.distance + 90;
+      G.nextShieldRun = G.distance + 600;
+      G.nextOncoming = Math.max(OVERDRIVE_START + 35, G.distance + 120);
+      G.nextChalkPos = G.distance + 180;
+      ensureWorld();
+      return G.distance;
+    },
+    forceEvent(eventId) { return DirectorSys._testForceEvent(eventId); },
+    forceDraft() {
+      G.debugRun = true;
+      if (G.state !== 'play') return null;
+      return DirectorSys._testForceDraft();
+    },
+    setSkillEnergy(v) { DirectorSys._testSetEnergy(v); return DirectorSys._debugState().skillState; },
+    dailyMetric(metric, value) { return DirectorSys._testDailyMetric(metric, value); },
+    grantBlessing(id, lv = 1) { DirectorSys._testGrantBlessing(id, lv); return DirectorSys._debugState().blessingMods; },
+    grantFusion(id) { DirectorSys._testGrantFusion(id); return DirectorSys._debugState().blessingMods; },
+    spawnParcelAt(laneIdx, offset = 6) { return addObs('parcel', LANE_X[laneIdx], G.distance + offset); },
+    spawnIronAt(laneIdx, offset = 6) { return addObs('ironbox', LANE_X[laneIdx], G.distance + offset); },
+    spawnPadAt(laneIdx, offset = 6) { return addBubblePad(LANE_X[laneIdx], G.distance + offset); },
+    spawnObsAt(type, laneIdx, offset = 6) { return addObs(type, LANE_X[laneIdx], G.distance + offset); },
+    spawnCoinAt(laneIdx, offset = 3, y = 0.6) { addCoin(LANE_X[laneIdx], G.distance + offset, y); },
+    finishRunNow() { if (G.state === 'play' || G.state === 'draft') { G.state = 'play'; G.runSettled = false; showGameOver(); return true; } return false; },
+    activateSkill() { return DirectorSys.tryActivateSkill(); },
+    pressKey(key) { window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); },
+    getSnapshot: () => DirectorSys._debugState(),
+  };
+}
+
 requestAnimationFrame(loop);
 document.documentElement.classList.add('game-mounted');

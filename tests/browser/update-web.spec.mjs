@@ -93,6 +93,9 @@ async function main() {
 
     await page.goto(`${origin}/index.html?test=1`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.UpdateClient && typeof window.UpdateClient.checkNow === 'function', null, { polling: 200, timeout: 30000 });
+    // game.js 自动加载后会挂载真实 NaiwaGameBridge，这里等挂载完成后重新装上可控的测试桩
+    await page.waitForFunction(() => document.documentElement.classList.contains('game-mounted'), null, { polling: 200, timeout: 30000 }).catch(() => {});
+    await page.evaluate(() => { window.__testGameState = 'menu'; window.NaiwaGameBridge = { getState: () => window.__testGameState }; });
 
     // 1) Both failing -> manual modal shows message, no crash, no navigation
     await page.evaluate(() => window.UpdateClient.checkNow({ manual: true }));

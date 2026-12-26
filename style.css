@@ -2846,8 +2846,8 @@ body:not(.in-run) #ach-toast-layer { display: none !important; }
 .quiz-card.is-good { border-color: #6ef2a5; }
 .quiz-card.is-miss { border-color: #ff9a7b; }
 
-.skill-fab {
-  position: absolute;
+#hud .skill-fab {
+  position: fixed;
   right: max(16px, env(safe-area-inset-right));
   bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
   width: 64px;
@@ -2855,6 +2855,7 @@ body:not(.in-run) #ach-toast-layer { display: none !important; }
   border: 0;
   border-radius: 50%;
   background: rgba(17, 53, 50, .88);
+  border-color: transparent;
   box-shadow: 0 6px 18px rgba(4, 20, 20, .45);
   color: #fff6dc;
   cursor: pointer;
@@ -2870,14 +2871,15 @@ body:not(.in-run) #ach-toast-layer { display: none !important; }
 .skill-fab-fg { fill: none; stroke: #5ec8f2; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset .12s linear, stroke .2s; }
 .skill-fab-icon { font-size: 26px; line-height: 1; margin-top: -8px; }
 .skill-fab-pct { font-size: 11px; font-weight: 900; color: #d4f3ff; margin-top: 14px; position: absolute; }
-.skill-fab.is-ready {
+#hud .skill-fab.is-ready {
   background: rgba(255, 207, 63, .96);
+  border-color: transparent;
   color: #173632;
   box-shadow: 0 0 0 4px rgba(255, 207, 63, .25), 0 8px 26px rgba(255, 185, 30, .55);
   animation: skillReadyPulse 1.2s ease-in-out infinite;
 }
-.skill-fab.is-ready .skill-fab-fg { stroke: #ff6b4a; }
-.skill-fab.is-ready .skill-fab-pct { color: #173632; }
+#hud .skill-fab.is-ready .skill-fab-fg { stroke: #ff6b4a; }
+#hud .skill-fab.is-ready .skill-fab-pct { color: #173632; }
 @keyframes skillReadyPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.07); }
