@@ -1,4 +1,4 @@
-/* 「奶娃快跑」豪华成就系统 v2：50 项高难度热梗成就、详细档案与豆包老师批注、8 阶段位、零卡顿预热动效队列 */
+/* 「奶娃快跑」豪华成就系统 v2：60 项高难度热梗成就、详细档案与豆包老师批注、8 阶段位、零卡顿预热动效队列 */
 const AchievementSys = (() => {
   const STORAGE_KEY = 'naiwa-achievements-v2';
   const STORAGE_VERSION = 2;
@@ -42,6 +42,8 @@ const AchievementSys = (() => {
     { min: 33, icon: '🚀', title: '奶娃航天员', desc: '天上地下全是你的主场' },
     { min: 40, icon: '🌟', title: '奶娃战神', desc: '肘飞灭霸，甩爆豆包老师' },
     { min: 47, icon: '👑', title: '遥遥领先大宗师', desc: '满成就神话，建议直接保研！' },
+    { min: 53, icon: '🎬', title: '导演系系主任', desc: '整条街的剧本都归你管' },
+    { min: 60, icon: '🏆', title: '满编梗导大宗师', desc: '六十成就全收录，建议直接出道！' },
   ];
 
   function defaultStats() {
@@ -79,6 +81,16 @@ const AchievementSys = (() => {
       speedrunRips: 0,
       tripleBuffs: 0,
       totalRecords: 0,
+      dirEventsCompleted: 0,
+      bestRunParcels: 0,
+      bestQuizStreak: 0,
+      bestRunDrafts: 0,
+      bestRunSkills: 0,
+      ghostPasses: 0,
+      evolutionsActivated: 0,
+      bestOverdriveEvents: 0,
+      directorEventMask: 0,
+      bestEvolutionCount: 0,
     };
   }
 
@@ -600,6 +612,113 @@ const AchievementSys = (() => {
       goal: 5, unit: '次',
       progress: s => s.totalRecords,
     },
+    /* ==================== 导演模式扩展 (10) ==================== */
+    {
+      id: 'dir_first', cat: 'skill', tier: 'common', icon: '🎬',
+      name: '导演首秀',
+      condText: '自然完成 1 次街道异变',
+      summary: '第一次喊 Action，整条街都得听你的！',
+      detail: '不提前夭折、不被老师半路抓走，完整跑完一次街道异变，正式领到导演筒。',
+      teacherNote: '「不好好跑操改当导演了？下一部戏拍你写检讨！」',
+      goal: 1, unit: '次',
+      progress: s => s.dirEventsCompleted,
+    },
+    {
+      id: 'dir_parcel_40', cat: 'item', tier: 'common', icon: '📦',
+      name: '快递自由',
+      condText: '单局撞碎 40 个软纸箱',
+      summary: '别人的快递随便撞，驿站老板连夜拉黑！',
+      detail: '单局撞碎 40 个软纸箱，纸箱满天飞，主打一个拆快递不用找剪刀。',
+      teacherNote: '「你这快递量是批发来的吧？收件人写你名字了吗就拆！」',
+      goal: 40, unit: '个',
+      progress: s => s.bestRunParcels,
+    },
+    {
+      id: 'dir_quiz_streak', cat: 'skill', tier: 'rare', icon: '🙋',
+      name: '老师的心腹大患',
+      condText: '老师查岗连续答对 5 题',
+      summary: '抽查五连对，豆包老师怀疑你提前偷了题库！',
+      detail: '老师突击查岗连续答对 5 题且中间零失误，答对答快全靠肌肉记忆，老师看了直挠头。',
+      teacherNote: '「连对五题？可以啊，那下课来办公室再单独加试一套！」',
+      goal: 5, unit: '题',
+      progress: s => s.bestQuizStreak,
+    },
+    {
+      id: 'dir_draft_5', cat: 'skill', tier: 'rare', icon: '🃏',
+      name: '构筑大师',
+      condText: '单局完成 5 次祝福三选一',
+      summary: '祝福拿到手软，三选一也能选出花来！',
+      detail: '单局完成 5 次祝福三选一，流派构筑思路清晰，成年人的快乐就是全都要。',
+      teacherNote: '「选祝福比选志愿还积极，课本复习怎么不见你这么上心？」',
+      goal: 5, unit: '次',
+      progress: s => s.bestRunDrafts,
+    },
+    {
+      id: 'dir_skill_5', cat: 'skill', tier: 'rare', icon: '⚡',
+      name: '梗力全开',
+      condText: '单局释放 5 次主动梗技能',
+      summary: '技能当平A使，梗力续航比充电宝还猛！',
+      detail: '单局主动释放 5 次梗技能，冷却一好就开，整条街都是你的梗力试验田。',
+      teacherNote: '「梗是一个接一个，体育课长跑怎么没见你放出个技能来？」',
+      goal: 5, unit: '次',
+      progress: s => s.bestRunSkills,
+    },
+    {
+      id: 'dir_ghost_pass', cat: 'skill', tier: 'common', icon: '👻',
+      name: '我超越了我',
+      condText: '首次超越自己的最佳影子',
+      summary: '昨天的我很强，但今天我把昨天的我甩没影了！',
+      detail: '首次超越自己的最佳影子纪录，真正的对手从来不是别人，而是上一局的自己。',
+      teacherNote: '「能打败自己的拖延症就算成功，继续保持！」',
+      goal: 1, unit: '次',
+      progress: s => s.ghostPasses,
+    },
+    {
+      id: 'dir_evolve', cat: 'item', tier: 'rare', icon: '✨',
+      name: '羁绊觉醒',
+      condText: '首次激活任意组合进化',
+      summary: '拼装完成，神仙羁绊原地发光觉醒！',
+      detail: '首次凑齐并激活一组组合进化，道具与祝福产生化学反应，战力与整活齐飞。',
+      teacherNote: '「组件搭配挺有一套，物理电路题怎么没见你这么会连线？」',
+      goal: 1, unit: '次',
+      progress: s => s.evolutionsActivated,
+    },
+    {
+      id: 'dir_overdrive_events', cat: 'chaos', tier: 'legend', icon: '🔥',
+      name: '狂暴制片人',
+      condText: '单局在 3000m 后狂暴区完成 2 次异变',
+      summary: '3000 米后别人保命，你在狂暴区连拍两部大片！',
+      detail: '在 3000m 后的狂暴区把街道异变完整做完 2 次，越是后期越敢加戏，神级制片人实锤。',
+      teacherNote: '「越到后面越疯是吧？我看你是想把操场掀了！」',
+      goal: 2, unit: '次',
+      progress: s => s.bestOverdriveEvents,
+    },
+    {
+      id: 'dir_all_six', cat: 'secret', tier: 'legend', icon: '🎞️',
+      name: '六边形导演',
+      condText: '累计完成全部 6 种街道异变',
+      summary: '纸箱、低重力、查岗、磁吸、霓虹、泡泡——六大门派集齐！',
+      detail: '累计完整体验并完成全部 6 种街道异变，没有短板的全能导演，档期排到明年。',
+      teacherNote: '「花样还挺全！要是德智体美劳也这么全我就给你颁奖状了！」',
+      goal: 6, unit: '种',
+      progress: s => {
+        let m = (Number(s.directorEventMask) || 0) & 63;
+        let c = 0;
+        while (m) { c += m & 1; m >>>= 1; }
+        return c;
+      },
+    },
+    {
+      id: 'dir_combo_evolve', cat: 'secret', tier: 'secret', secret: true, icon: '🌟',
+      name: '神仙构筑',
+      hint: '提示：一局里同时凑齐两组以上的组合进化…',
+      condText: '单局同时激活至少 2 组组合进化',
+      summary: '一组进化不够看，两组同时觉醒直接封神！',
+      detail: '单局同时激活至少 2 组组合进化，多重羁绊叠满，导演看了都得给你递烟。',
+      teacherNote: '「你这套连招我板书都写不下，跑操赛博修仙第一人！」',
+      goal: 2, unit: '组',
+      progress: s => s.bestEvolutionCount,
+    },
   ];
 
   const ACH_BY_ID = Object.create(null);
@@ -653,6 +772,8 @@ const AchievementSys = (() => {
     }));
   }
 
+  function flushSave() { if (dirty || saveTimer) saveNow(); }
+
   // 所有局内写盘一律延迟至空闲回调或异步宏任务，避免同步 localStorage IPC 阻塞 WebGL 渲染帧
   function scheduleSave(soon = false) {
     dirty = true;
@@ -692,6 +813,11 @@ const AchievementSys = (() => {
       pauses: 0,
       laneTimes: [],
       newUnlocked: [],
+      dirParcels: 0,
+      dirDrafts: 0,
+      dirSkills: 0,
+      dirOverdriveEvents: 0,
+      quizStreak: 0,
     };
   }
   let run = freshRun();
@@ -917,6 +1043,58 @@ const AchievementSys = (() => {
         run = freshRun();
         run.active = true;
         run.lastTickDist = Math.max(0, Number(payload.distance) || 0);
+        return;
+      }
+      case 'director': {
+        if (!run.active) return;
+        const EVENT_BITS = {
+          parcel_storm: 1, low_gravity: 2, teacher_quiz: 4,
+          magnet_tide: 8, neon_rush: 16, bubble_lane: 32,
+        };
+        const kind = payload.kind;
+        if (kind === 'eventComplete') {
+          s.dirEventsCompleted += 1;
+          const bit = EVENT_BITS[payload.eventId];
+          if (bit) s.directorEventMask = (s.directorEventMask || 0) | bit;
+          if (Number(payload.startTrackPos) >= 3000) {
+            run.dirOverdriveEvents += 1;
+            s.bestOverdriveEvents = Math.max(s.bestOverdriveEvents, run.dirOverdriveEvents);
+          }
+          if (s.dirEventsCompleted >= 1) unlock('dir_first', '自然完成首次街道异变');
+          if (s.bestOverdriveEvents >= 2) unlock('dir_overdrive_events', `狂暴区单局完成 ${s.bestOverdriveEvents} 次异变`);
+          if (s.directorEventMask === 63) unlock('dir_all_six', '6 种街道异变全部完成');
+        } else if (kind === 'parcelSmash') {
+          run.dirParcels += 1;
+          if (run.dirParcels > s.bestRunParcels) s.bestRunParcels = run.dirParcels;
+          if (s.bestRunParcels >= 40) unlock('dir_parcel_40', `单局撞碎 ${s.bestRunParcels} 个软纸箱`);
+        } else if (kind === 'quizResult') {
+          if (payload.correct) {
+            run.quizStreak += 1;
+            if (run.quizStreak > s.bestQuizStreak) s.bestQuizStreak = run.quizStreak;
+            if (run.quizStreak >= 5) unlock('dir_quiz_streak', `查岗连续答对 ${run.quizStreak} 题`);
+          } else {
+            run.quizStreak = 0;
+          }
+        } else if (kind === 'draftPick') {
+          run.dirDrafts += 1;
+          if (run.dirDrafts > s.bestRunDrafts) s.bestRunDrafts = run.dirDrafts;
+          if (s.bestRunDrafts >= 5) unlock('dir_draft_5', `单局完成 ${s.bestRunDrafts} 次祝福三选一`);
+        } else if (kind === 'skillUse') {
+          run.dirSkills += 1;
+          if (run.dirSkills > s.bestRunSkills) s.bestRunSkills = run.dirSkills;
+          if (s.bestRunSkills >= 5) unlock('dir_skill_5', `单局释放 ${s.bestRunSkills} 次主动梗技能`);
+        } else if (kind === 'evolution') {
+          s.evolutionsActivated += 1;
+          s.bestEvolutionCount = Math.max(s.bestEvolutionCount, Number(payload.activeCount) || 0);
+          unlock('dir_evolve', `累计激活 ${s.evolutionsActivated} 次组合进化`);
+          if (s.bestEvolutionCount >= 2) unlock('dir_combo_evolve', `单局同时激活 ${s.bestEvolutionCount} 组组合进化`);
+        } else if (kind === 'ghostPass') {
+          s.ghostPasses += 1;
+          unlock('dir_ghost_pass', `超越最佳影子（累计第 ${s.ghostPasses} 次）`);
+        } else {
+          return;
+        }
+        scheduleSave();
         return;
       }
       case 'tick': {
@@ -1656,7 +1834,7 @@ const AchievementSys = (() => {
     });
 
     // 页面隐藏/关闭时安全刷盘，确保延迟写盘不丢任何进度
-    const flushIfDirty = () => { if (dirty) saveNow(); };
+    const flushIfDirty = () => { flushSave(); };
     window.addEventListener('pagehide', flushIfDirty);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flushIfDirty(); });
 
@@ -1683,6 +1861,7 @@ const AchievementSys = (() => {
     isModalOpen,
     isDetailOpen,
     handleEscape,
+    flushSave,
     getRank,
     resetAll,
     syncEntryBadges,

@@ -21,6 +21,17 @@ const AudioSys = (() => {
     ach_normal: 'assets/voice/ach_normal.mp3',
     ach_rare: 'assets/voice/ach_rare.mp3',
     ach_secret: 'assets/voice/ach_secret.mp3',
+    ev_parcel: 'assets/voice/ev_parcel.mp3',
+    ev_lowgrav: 'assets/voice/ev_lowgrav.mp3',
+    ev_quiz: 'assets/voice/ev_quiz.mp3',
+    ev_magnet: 'assets/voice/ev_magnet.mp3',
+    ev_neon: 'assets/voice/ev_neon.mp3',
+    ev_bubble: 'assets/voice/ev_bubble.mp3',
+    skill_shock: 'assets/voice/skill_shock.mp3',
+    skill_time: 'assets/voice/skill_time.mp3',
+    skill_guard: 'assets/voice/skill_guard.mp3',
+    dir_evolve: 'assets/voice/dir_evolve.mp3',
+    ghost_pass: 'assets/voice/ghost_pass.mp3',
   };
 
   const TEXT_TO_VOICE = {
@@ -34,6 +45,17 @@ const AudioSys = (() => {
     '666!': 'coins666',
     '豆包老师来了!': 'chaser',
     '遥遥领先!': 'record',
+    '快递爆仓，纸箱随便撞！': 'ev_parcel',
+    '晚风低重力，起飞！': 'ev_lowgrav',
+    '豆包老师突击查岗！': 'ev_quiz',
+    '磁场潮汐，去外道吸奶！': 'ev_magnet',
+    '放学霓虹冲刺！': 'ev_neon',
+    '踩泡泡，弹上天！': 'ev_bubble',
+    '显眼包，清场！': 'skill_shock',
+    '都给我慢下来！': 'skill_time',
+    '奶霸护体！': 'skill_guard',
+    '神仙羁绊，觉醒！': 'dir_evolve',
+    '超越自己，遥遥领先！': 'ghost_pass',
   };
 
   function trimClip(buffer) {
@@ -73,6 +95,8 @@ const AudioSys = (() => {
     voiceToken: 0,
     voicesFetched: false,
     bgmDucked: false,
+    timeWarpOn: false,
+    bgmWarpFilter: null,
 
     effectiveVolume() {
       return this.muted ? 0 : this.volume;
@@ -192,6 +216,8 @@ const AudioSys = (() => {
         this.bgmEcho = null;
         this.voiceGain = null;
         this.noiseBuf = null;
+        this.bgmWarpFilter = null;
+        this.timeWarpOn = false;
         if (ctx) { try { ctx.close(); } catch (err) {} }
       }
     },
@@ -250,6 +276,158 @@ const AudioSys = (() => {
 
     toggleMute() {
       this.setMuted(!this.muted);
+    },
+
+    /* ---------- 导演模式 / 构筑 / 影子专属合成音效（全部安全幂等容错） ---------- */
+    parcelPop() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.noise(0.08, 0.18, 520, 0, 1.2);
+        this.tone(190, 0.09, 'triangle', 0.18, 90, 0);
+        this.chime(1568, 0.09, 0.16, 0.05);
+        this.chime(2093, 0.18, 0.15, 0.11);
+      } catch (e) {}
+    },
+
+    ironClang() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.noise(0.12, 0.14, 2600, 0, 3);
+        this.tone(412, 0.32, 'triangle', 0.15, 402, 0);
+        this.tone(617, 0.26, 'square', 0.06, 604, 0);
+        this.tone(1087, 0.22, 'sine', 0.11, 1065, 0);
+        this.tone(1493, 0.16, 'sine', 0.08, 1460, 0.01);
+      } catch (e) {}
+    },
+
+    boing() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.tone(240, 0.3, 'sine', 0.24, 880, 0, 18);
+        this.tone(300, 0.2, 'sine', 0.11, 860, 0.19, 12);
+      } catch (e) {}
+    },
+
+    shockwave() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.tone(180, 0.5, 'sine', 0.3, 36, 0);
+        this.tone(95, 0.45, 'sawtooth', 0.1, 32, 0);
+        this.noise(0.4, 0.22, 1500, 0, 0.7);
+        this.chime(1046, 0.2, 0.12, 0.28);
+        this.chime(1568, 0.3, 0.12, 0.38);
+        this.chime(2093, 0.35, 0.09, 0.46);
+      } catch (e) {}
+    },
+
+    setTimeWarp(on) {
+      const target = !!on;
+      const changed = this.timeWarpOn !== target;
+      this.timeWarpOn = target;
+      try {
+        if (this.ctx && this.bgmGain && this.master) {
+          const now = this.ctx.currentTime;
+          if (target) {
+            if (!this.bgmWarpFilter) {
+              this.bgmWarpFilter = this.ctx.createBiquadFilter();
+              this.bgmWarpFilter.type = 'lowpass';
+              this.bgmWarpFilter.frequency.value = 18000;
+              this.bgmWarpFilter.Q.value = 0.7;
+            }
+            try { this.bgmGain.disconnect(this.master); } catch (e) {}
+            try { this.bgmGain.disconnect(this.bgmWarpFilter); } catch (e) {}
+            this.bgmGain.connect(this.bgmWarpFilter);
+            this.bgmWarpFilter.connect(this.master);
+            this.bgmWarpFilter.frequency.setTargetAtTime(850, now, 0.08);
+          } else {
+            if (this.bgmWarpFilter) {
+              this.bgmWarpFilter.frequency.setTargetAtTime(18000, now, 0.1);
+              try { this.bgmGain.disconnect(this.bgmWarpFilter); } catch (e) {}
+            }
+            this.bgmGain.connect(this.master);
+          }
+        }
+      } catch (e) {
+        try { if (this.bgmGain && this.master) this.bgmGain.connect(this.master); } catch (e2) {}
+      }
+      if (changed && this.ctx && this.master && !this.muted && this.effectiveVolume() > 0) {
+        try {
+          if (target) this.tone(560, 0.42, 'sine', 0.13, 110, 0);
+          else this.tone(150, 0.38, 'sine', 0.12, 760, 0);
+        } catch (e) {}
+      }
+    },
+
+    guardian() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.tone(261.63, 0.55, 'triangle', 0.1, null, 0);
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.chime(f, 0.24, 0.15, i * 0.055));
+      } catch (e) {}
+    },
+
+    quizPrompt() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.tone(784, 0.14, 'triangle', 0.18, null, 0);
+        this.tone(1046.5, 0.22, 'triangle', 0.18, null, 0.16);
+        this.chime(1568, 0.18, 0.08, 0.16);
+      } catch (e) {}
+    },
+
+    quizGood() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.chime(1046.5, 0.14, 0.16, 0);
+        this.chime(1318.5, 0.16, 0.16, 0.07);
+        this.chime(1568, 0.28, 0.18, 0.14);
+      } catch (e) {}
+    },
+
+    quizBad() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.tone(440, 0.18, 'sine', 0.13, 415, 0);
+        this.tone(349.23, 0.28, 'sine', 0.12, 330, 0.18);
+      } catch (e) {}
+    },
+
+    draftOpen() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.noise(0.16, 0.05, 3200, 0, 2);
+        [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.chime(f, 0.2, 0.13, i * 0.045));
+      } catch (e) {}
+    },
+
+    cardPick() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.noise(0.045, 0.2, 2400, 0, 2.5);
+        this.tone(520, 0.06, 'triangle', 0.12, 260, 0);
+        this.chime(1318.5, 0.12, 0.15, 0.04);
+        this.chime(1760, 0.2, 0.13, 0.09);
+      } catch (e) {}
+    },
+
+    evolve() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98].forEach((f, i) => this.chime(f, 0.3, 0.14, i * 0.055));
+        this.tone(261.63, 0.7, 'triangle', 0.09, null, 0.3);
+        [1046.5, 1318.5, 1568].forEach(f => this.tone(f, 0.5, 'sine', 0.07, null, 0.38));
+      } catch (e) {}
+    },
+
+    ghostPass() {
+      if (!this.ctx || !this.master || this.muted || this.effectiveVolume() <= 0) return;
+      try {
+        this.noise(0.38, 0.15, 600, 0, 0.9);
+        this.tone(300, 0.32, 'sine', 0.12, 1400, 0);
+        this.chime(523.25, 0.22, 0.16, 0.26);
+        this.chime(659.25, 0.22, 0.16, 0.34);
+        this.chime(783.99, 0.4, 0.18, 0.42);
+      } catch (e) {}
     },
 
     /* ---------- 基础合成器 ---------- */
@@ -406,13 +584,17 @@ const AudioSys = (() => {
     },
 
     say(text, cooldown = 0.9) {
-      const key = TEXT_TO_VOICE[text] || text;
-      this.playVoice(key, cooldown, 1.0);
+      try {
+        const key = TEXT_TO_VOICE[text] || text;
+        this.playVoice(key, cooldown, 1.0);
+      } catch (e) {}
     },
 
     fastSay(text) {
-      const key = TEXT_TO_VOICE[text] || text;
-      this.playVoice(key, 0.28, 0.92);
+      try {
+        const key = TEXT_TO_VOICE[text] || text;
+        this.playVoice(key, 0.28, 0.92);
+      } catch (e) {}
     },
 
     eh() {
