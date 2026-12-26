@@ -16,6 +16,16 @@ function run(cmd, args, { cwd, allowFail = false, input, env } = {}) {
   return { status: r.status ?? 1, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
 }
 
+function copyDirManual(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, ent.name);
+    const d = path.join(destDir, ent.name);
+    if (ent.isDirectory()) copyDirManual(s, d);
+    else if (ent.isFile()) fs.copyFileSync(s, d);
+  }
+}
+
 function ghToken() {
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   return run('gh', ['auth', 'token']).stdout;
@@ -46,7 +56,7 @@ export async function publishOfficialRepo({ repoRoot = process.cwd(), workDir, p
   fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
 
-  fs.cpSync(path.join(root, 'website'), path.join(dir, 'site'), { recursive: true, force: true });
+  copyDirManual(path.join(root, 'website'), path.join(dir, 'site'));
   // Exclude website local test artifacts from deployed site
   const siteTests = path.join(dir, 'site', 'tests');
   if (fs.existsSync(siteTests)) fs.rmSync(siteTests, { recursive: true, force: true });
@@ -58,6 +68,7 @@ export async function publishOfficialRepo({ repoRoot = process.cwd(), workDir, p
 
   // Initial static mirror data (token-authenticated so it works immediately)
   try {
+    if (!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN) process.env.GH_TOKEN = token;
     await syncSiteData({ siteDir: path.join(dir, 'site') });
   } catch (e) {
     console.warn('Initial sync-site-data warning:', e.message);
