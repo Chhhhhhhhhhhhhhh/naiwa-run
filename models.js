@@ -1046,6 +1046,8 @@ const Models = (() => {
     emo: ['rect', 1.85, 1.15, 0, 0.66],
     phone: ['rect', 1.95, 1.15, 0, 0.66],
     thanos: ['round', 1.95, 1.75, 0.05, 0.68],
+    parcel: ['rect', 1.72, 1.32, 0, 0.62],
+    ironbox: ['rect', 1.88, 1.46, 0, 0.68],
   };
 
   let gauntletGlowTex = null, phoneHeartTex = null;
@@ -1086,7 +1088,222 @@ const Models = (() => {
     return phoneHeartTex;
   }
 
+  /* ---------- 快递纸箱 / 到付铁箱 / 泡泡弹跳垫（几何、材质、贴图模块级缓存，全走 worldBend） ---------- */
+  let parcelAssets = null;
+  function getParcelAssets() {
+    if (parcelAssets) return parcelAssets;
+    const stickerCv = document.createElement('canvas');
+    stickerCv.width = 256; stickerCv.height = 96;
+    const s = stickerCv.getContext('2d');
+    s.fillStyle = '#fff6e3';
+    s.beginPath();
+    const r = 16;
+    s.moveTo(r, 3); s.arcTo(253, 3, 253, 93, r); s.arcTo(253, 93, 3, 93, r);
+    s.arcTo(3, 93, 3, 3, r); s.arcTo(3, 3, 253, 3, r); s.closePath(); s.fill();
+    s.lineWidth = 5; s.strokeStyle = '#d94826'; s.stroke();
+    // 左侧仿条码区 + 右侧快递大字与向上箭头
+    s.fillStyle = '#3a2b20';
+    for (let x = 16, i = 0; x < 54; x += 5, i++) {
+      const w = i % 3 === 0 ? 3.5 : 1.8;
+      s.fillRect(x, 18, w, 44);
+    }
+    s.font = 'bold 14px sans-serif';
+    s.textAlign = 'center'; s.fillStyle = '#8a5a34';
+    s.fillText('NO.88', 34, 76);
+    s.font = 'bold 48px "ZCOOL KuaiLe","Microsoft YaHei",sans-serif';
+    s.fillStyle = '#c93b1e';
+    s.fillText('快递', 152, 58);
+    s.fillStyle = '#3a2b20';
+    for (const ax of [214, 232]) {
+      s.beginPath();
+      s.moveTo(ax, 28); s.lineTo(ax - 7, 38); s.lineTo(ax - 3, 38);
+      s.lineTo(ax - 3, 50); s.lineTo(ax + 3, 50); s.lineTo(ax + 3, 38);
+      s.lineTo(ax + 7, 38); s.closePath(); s.fill();
+    }
+    const stickerTex = new THREE.CanvasTexture(stickerCv);
+    const stickerMat = applyWorldBend(new THREE.SpriteMaterial({ map: stickerTex, transparent: true, depthTest: true }));
+
+    parcelAssets = {
+      geoBody: box(1.20, 0.65, 0.92),
+      geoFlap: box(0.594, 0.03, 0.93),
+      geoTapeTop: box(0.17, 0.012, 0.944),
+      geoTapeDrop: box(0.17, 0.635, 0.012),
+      geoTapeSide: box(0.012, 0.10, 0.62),
+      geoTapeBand: box(1.208, 0.055, 0.928),
+      bodyMat: T(0xdca763),
+      flapMat: T(0xe9ba78),
+      seamMat: T(0x9a6a38),
+      tapeMat: Basic(0xff861f),
+      stickerMat,
+    };
+    return parcelAssets;
+  }
+  function parcelObstacle() {
+    const a = getParcelAssets();
+    const g = new THREE.Group();
+    g.add(mesh(a.geoBody, a.bodyMat, 0, 0.325, 0));
+    g.add(mesh(a.geoFlap, a.flapMat, -0.303, 0.655, 0));
+    g.add(mesh(a.geoFlap, a.flapMat, 0.303, 0.655, 0));
+    // 亮橙胶带：中缝顶面 + 前后垂条 + 两侧横条 + 底部护边带
+    g.add(mesh(a.geoTapeTop, a.tapeMat, 0, 0.674, 0));
+    g.add(mesh(a.geoTapeDrop, a.tapeMat, 0, 0.3275, 0.466));
+    g.add(mesh(a.geoTapeDrop, a.tapeMat, 0, 0.3275, -0.466));
+    g.add(mesh(a.geoTapeSide, a.tapeMat, -0.606, 0.49, 0));
+    g.add(mesh(a.geoTapeSide, a.tapeMat, 0.606, 0.49, 0));
+    g.add(mesh(a.geoTapeBand, a.tapeMat, 0, 0.085, 0));
+    const sticker = new THREE.Sprite(a.stickerMat);
+    sticker.scale.set(0.54, 0.54 * 96 / 256, 1);
+    sticker.position.set(0.27, 0.38, 0.495);
+    g.add(sticker);
+    g.add(makeContactShadow(...obstacleShadowSpec.parcel));
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    return g;
+  }
+
+  let ironboxAssets = null;
+  function getIronboxAssets() {
+    if (ironboxAssets) return ironboxAssets;
+    const stripeCv = document.createElement('canvas');
+    stripeCv.width = 256; stripeCv.height = 64;
+    const c = stripeCv.getContext('2d');
+    c.fillStyle = '#f7c52e'; c.fillRect(0, 0, 256, 64);
+    c.fillStyle = '#20242b';
+    for (let x = -96; x < 300; x += 52) {
+      c.beginPath();
+      c.moveTo(x, 64); c.lineTo(x + 26, 64); c.lineTo(x + 90, 0); c.lineTo(x + 64, 0);
+      c.closePath(); c.fill();
+    }
+    const hazardTex = new THREE.CanvasTexture(stripeCv);
+    hazardTex.wrapS = hazardTex.wrapT = THREE.RepeatWrapping;
+
+    const tagCv = document.createElement('canvas');
+    tagCv.width = 256; tagCv.height = 96;
+    const t = tagCv.getContext('2d');
+    t.fillStyle = '#fff4dc';
+    t.beginPath();
+    const r = 16;
+    t.moveTo(r, 5); t.arcTo(251, 5, 251, 91, r); t.arcTo(251, 91, 5, 91, r);
+    t.arcTo(5, 91, 5, 5, r); t.arcTo(5, 5, 251, 5, r); t.closePath(); t.fill();
+    t.lineWidth = 8; t.strokeStyle = '#c82820'; t.stroke();
+    t.fillStyle = '#c82820';
+    t.fillRect(18, 22, 42, 52);
+    t.fillStyle = '#fff4dc';
+    t.font = 'bold 18px sans-serif';
+    t.textAlign = 'center'; t.textBaseline = 'middle';
+    t.fillText('COD', 39, 49);
+    t.font = 'bold 50px "ZCOOL KuaiLe","Microsoft YaHei",sans-serif';
+    t.fillStyle = '#c82820';
+    t.fillText('到付', 156, 52);
+    const tagTex = new THREE.CanvasTexture(tagCv);
+    const tagMat = applyWorldBend(new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: true }));
+
+    ironboxAssets = {
+      geoBody: box(1.30, 0.76, 1.00),
+      geoPlinth: box(1.40, 0.06, 1.08),
+      geoLid: box(1.38, 0.04, 1.06),
+      geoHazardBand: box(1.316, 0.14, 1.016),
+      geoPost: box(0.085, 0.76, 0.085),
+      geoStrapFront: box(0.07, 0.76, 0.012),
+      geoRibTop: box(0.06, 0.012, 0.96),
+      geoHandle: box(0.035, 0.055, 0.28),
+      bodyMat: T(0x3c4757),
+      darkSteelMat: T(0x252d38),
+      lidMat: T(0x323d4c),
+      handleMat: T(0x6b798c),
+      hazardMat: applyWorldBend(new THREE.MeshBasicMaterial({ map: hazardTex })),
+      tagMat,
+    };
+    return ironboxAssets;
+  }
+  function ironboxObstacle() {
+    const a = getIronboxAssets();
+    const g = new THREE.Group();
+    g.add(mesh(a.geoPlinth, a.darkSteelMat, 0, 0.03, 0));
+    g.add(mesh(a.geoBody, a.bodyMat, 0, 0.44, 0));
+    g.add(mesh(a.geoLid, a.lidMat, 0, 0.84, 0));
+    g.add(mesh(a.geoHazardBand, a.hazardMat, 0, 0.62, 0));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        g.add(mesh(a.geoPost, a.darkSteelMat, sx * 0.64, 0.44, sz * 0.49));
+      }
+      g.add(mesh(a.geoStrapFront, a.darkSteelMat, sx * 0.45, 0.44, 0.504));
+      g.add(mesh(a.geoStrapFront, a.darkSteelMat, sx * 0.45, 0.44, -0.504));
+      g.add(mesh(a.geoRibTop, a.darkSteelMat, sx * 0.40, 0.854, 0));
+      g.add(mesh(a.geoHandle, a.handleMat, sx * 0.668, 0.68, 0));
+    }
+    const tag = new THREE.Sprite(a.tagMat);
+    tag.scale.set(0.60, 0.60 * 96 / 256, 1);
+    tag.position.set(0, 0.27, 0.54);
+    g.add(tag);
+    g.add(makeContactShadow(...obstacleShadowSpec.ironbox));
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    return g;
+  }
+
+  let bouncePadAssets = null;
+  function getBouncePadAssets() {
+    if (bouncePadAssets) return bouncePadAssets;
+    const geoOuterRing = new THREE.TorusGeometry(0.72, 0.032, 12, 56);
+    geoOuterRing.rotateX(-Math.PI / 2);
+    const geoPulseRing = new THREE.RingGeometry(0.58, 0.655, 56);
+    geoPulseRing.rotateX(-Math.PI / 2);
+    bouncePadAssets = {
+      geoBaseDisc: cyl(0.71, 0.745, 0.03, 48),
+      geoOuterRing,
+      geoPulseRing,
+      geoDome: new THREE.SphereGeometry(0.56, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      geoMeridian: new THREE.TorusGeometry(0.56, 0.011, 8, 40, Math.PI),
+      geoChevBar: box(0.14, 0.028, 0.028),
+      baseMat: T(0x123b4d),
+      glowMat: Basic(0x3cf2ff),
+      pulseMat: Basic(0x8dfaff),
+      rimMat: Basic(0x9efbff),
+      domeMat: applyWorldBend(new THREE.MeshBasicMaterial({
+        color: 0x4deaff, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide,
+      })),
+      accentMat: Basic(0xffffff),
+    };
+    return bouncePadAssets;
+  }
+  function bouncePad() {
+    const a = getBouncePadAssets();
+    const g = new THREE.Group();
+    g.add(mesh(a.geoBaseDisc, a.baseMat, 0, 0.015, 0, false));
+    const outerRing = mesh(a.geoOuterRing, a.glowMat, 0, 0.034, 0, false);
+    const pulseRing = mesh(a.geoPulseRing, a.pulseMat, 0, 0.033, 0, false);
+    g.add(outerRing, pulseRing);
+    const dome = mesh(a.geoDome, a.domeMat, 0, 0.03, 0, false);
+    dome.scale.set(1, 0.68, 1);
+    dome.renderOrder = 3;
+    g.add(dome);
+    // 两条垂直正交的泡泡轮廓经线弧，保证低仰角追相机下圆顶立体轮廓清晰
+    for (const ry of [0, Math.PI / 2]) {
+      const arc = mesh(a.geoMeridian, a.rimMat, 0, 0.03, 0, false);
+      arc.rotation.y = ry;
+      arc.scale.set(1, 0.68, 1);
+      arc.renderOrder = 4;
+      g.add(arc);
+    }
+    // 两组明亮向上 chevron 箭头（垂直错开，置于半透明泡泡内，提供弹跳方向提示）
+    for (const yc of [0.12, 0.29]) {
+      const left = mesh(a.geoChevBar, a.accentMat, -0.056, yc, 0, false);
+      left.rotation.z = 0.62;
+      left.renderOrder = 5;
+      const right = mesh(a.geoChevBar, a.accentMat, 0.056, yc, 0, false);
+      right.rotation.z = -0.62;
+      right.renderOrder = 5;
+      g.add(left, right);
+    }
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    g.userData.isBubblePad = true;
+    g.userData.bubble = dome;
+    g.userData.pulseRing = pulseRing;
+    return g;
+  }
+
   function obstacle(type) {
+    if (type === 'parcel') return parcelObstacle();
+    if (type === 'ironbox') return ironboxObstacle();
     const shSpec = obstacleShadowSpec[type] || obstacleShadowSpec.phone;
     const look = obstacleLooks[type];
     const painted = look && obstaclePart(look[0]);
@@ -3994,7 +4211,7 @@ const Models = (() => {
     return { resize, render, dispose };
   }
 
-  return { naiwa, naiwaCosmetics, doubaoFallback, obstacle, truck, oncomingTruck, truckGeometry, markTruckJump, memeBall, coin, milkPowder, power, building, tree,
+  return { naiwa, naiwaCosmetics, doubaoFallback, obstacle, bouncePad, truck, oncomingTruck, truckGeometry, markTruckJump, memeBall, coin, milkPowder, power, building, tree,
     flowerBed, bench, busStop, stall, crosswalk, lamp, gantry, fountain, garden, hedge, post, trackTexture, lawnTexture,
     sidewalkTexture, cloud, skyCloudCorridor, skyDome, hills, landmark, alleyFiller, backdropBuilding, parkTree, label, batchScenery,
     characterShadows, installStreetKit, installObstacleKit, setStreetDetail, installThanos,
