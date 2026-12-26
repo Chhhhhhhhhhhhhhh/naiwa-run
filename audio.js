@@ -70,7 +70,9 @@ const AudioSys = (() => {
     voiceClips: Object.create(null),
     voiceDecoding: Object.create(null),
     voiceSource: null,
+    voiceToken: 0,
     voicesFetched: false,
+    bgmDucked: false,
 
     effectiveVolume() {
       return this.muted ? 0 : this.volume;
@@ -112,67 +114,105 @@ const AudioSys = (() => {
     },
 
     decodeVoice(key) {
-      if (!this.ctx || this.voiceClips[key] || this.voiceDecoding[key]) return;
+      if (this.voiceClips[key]) return Promise.resolve(this.voiceClips[key]);
+      if (!this.ctx) return Promise.resolve(null);
+      if (this.voiceDecoding[key]) return this.voiceDecoding[key];
       const raw = this.voiceRaw[key];
-      if (!raw) return;
-      this.voiceDecoding[key] = true;
-      this.ctx.decodeAudioData(raw.slice(0))
-        .then(decoded => { this.voiceClips[key] = trimClip(decoded); })
-        .catch(() => {})
-        .finally(() => { this.voiceDecoding[key] = false; });
+      if (!raw) return Promise.resolve(null);
+      this.voiceDecoding[key] = this.ctx.decodeAudioData(raw.slice(0))
+        .then(decoded => {
+          this.voiceClips[key] = trimClip(decoded);
+          return this.voiceClips[key];
+        })
+        .catch(() => null)
+        .finally(() => { this.voiceDecoding[key] = null; });
+      return this.voiceDecoding[key];
     },
 
     init() {
       this.prefetchVoices();
       if (this.ctx) {
-        if (this.ctx.state === 'suspended') this.ctx.resume();
+        this.resume();
         for (const key of Object.keys(this.voiceRaw)) this.decodeVoice(key);
         return;
       }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.effectiveVolume();
-      this.master.connect(this.ctx.destination);
+      let ctx = null;
+      try {
+        ctx = new AC();
+        const master = ctx.createGain();
+        master.gain.value = this.effectiveVolume();
+        master.connect(ctx.destination);
 
-      this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = 0.40;
-      this.bgmGain.connect(this.master);
+        const bgmGain = ctx.createGain();
+        bgmGain.gain.value = this.bgmDucked ? 0.1 : 0.40;
+        bgmGain.connect(master);
 
-      // BGM 空间回声总线（为旋律与琶音增添柔和立体余韵，告别干瘪单音）
-      this.bgmEcho = this.ctx.createDelay(0.5);
-      this.bgmEcho.delayTime.value = 0.21;
-      const echoFilter = this.ctx.createBiquadFilter();
-      echoFilter.type = 'lowpass';
-      echoFilter.frequency.value = 2100;
-      const echoFeedback = this.ctx.createGain();
-      echoFeedback.gain.value = 0.22;
-      const echoWet = this.ctx.createGain();
-      echoWet.gain.value = 0.18;
-      this.bgmEcho.connect(echoFilter);
-      echoFilter.connect(echoFeedback);
-      echoFeedback.connect(this.bgmEcho);
-      echoFilter.connect(echoWet);
-      echoWet.connect(this.bgmGain);
+        // BGM 空间回声总线（为旋律与琶音增添柔和立体余韵，告别干瘪单音）
+        const bgmEcho = ctx.createDelay(0.5);
+        bgmEcho.delayTime.value = 0.21;
+        const echoFilter = ctx.createBiquadFilter();
+        echoFilter.type = 'lowpass';
+        echoFilter.frequency.value = 2100;
+        const echoFeedback = ctx.createGain();
+        echoFeedback.gain.value = 0.22;
+        const echoWet = ctx.createGain();
+        echoWet.gain.value = 0.18;
+        bgmEcho.connect(echoFilter);
+        echoFilter.connect(echoFeedback);
+        echoFeedback.connect(bgmEcho);
+        echoFilter.connect(echoWet);
+        echoWet.connect(bgmGain);
 
-      this.voiceGain = this.ctx.createGain();
-      this.voiceGain.gain.value = 1.35;
-      this.voiceGain.connect(this.master);
+        const voiceGain = ctx.createGain();
+        voiceGain.gain.value = 1.35;
+        voiceGain.connect(master);
 
-      const len = this.ctx.sampleRate * 0.5;
-      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        const len = ctx.sampleRate * 0.5;
+        const noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
 
-      for (const key of Object.keys(this.voiceRaw)) this.decodeVoice(key);
-      this.startBGM();
+        this.ctx = ctx;
+        this.master = master;
+        this.bgmGain = bgmGain;
+        this.bgmEcho = bgmEcho;
+        this.voiceGain = voiceGain;
+        this.noiseBuf = noiseBuf;
+
+        this.resume();
+        for (const key of Object.keys(this.voiceRaw)) this.decodeVoice(key);
+        this.startBGM();
+      } catch (e) {
+        if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
+        this.ctx = null;
+        this.master = null;
+        this.bgmGain = null;
+        this.bgmEcho = null;
+        this.voiceGain = null;
+        this.noiseBuf = null;
+        if (ctx) { try { ctx.close(); } catch (err) {} }
+      }
+    },
+
+    resume() {
+      if (!this.ctx || this.ctx.state === 'running') return;
+      this.ctx.resume().catch(() => {});
+    },
+
+    suspend() {
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      this.ctx.suspend().catch(() => {});
     },
 
     stopVoice() {
-      if (!this.voiceSource) return;
-      try { this.voiceSource.stop(); } catch (e) {}
-      this.voiceSource = null;
+      this.voiceToken++;
+      if (this.achVoiceTimer) { clearTimeout(this.achVoiceTimer); this.achVoiceTimer = null; }
+      if (this.voiceSource) {
+        try { this.voiceSource.stop(); } catch (e) {}
+        this.voiceSource = null;
+      }
     },
 
     setMuted(m) {
@@ -214,7 +254,7 @@ const AudioSys = (() => {
 
     /* ---------- 基础合成器 ---------- */
     tone(freq, dur, type, vol, slideTo, when = 0, vibrato = 0) {
-      if (!this.ctx) return;
+      if (!this.ctx || !this.master) return;
       const t = this.ctx.currentTime + when;
       const o = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -242,7 +282,7 @@ const AudioSys = (() => {
       this.tone(freq * 3, dur * 0.4, 'sine', vol * 0.15, null, when);
     },
     noise(dur, vol, freq, when = 0, q = 1) {
-      if (!this.ctx) return;
+      if (!this.ctx || !this.master || !this.noiseBuf) return;
       const t = this.ctx.currentTime + when;
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuf;
@@ -311,7 +351,7 @@ const AudioSys = (() => {
       if (this.muted || this.effectiveVolume() <= 0) return;
       if (force) this.init();
       if (!this.ctx) return;
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
       const now = performance.now();
       if (!force && now - this.lastAchSfx < 180) return;
       this.lastAchSfx = now;
@@ -335,9 +375,20 @@ const AudioSys = (() => {
       if (this.muted || !this.ctx || !this.voiceGain) return;
       const clip = this.voiceClips[key];
       if (!clip) {
-        this.decodeVoice(key);
+        const token = ++this.voiceToken;
+        const requestedAt = performance.now();
+        this.decodeVoice(key).then(decoded => {
+          if (!decoded || token !== this.voiceToken || this.muted) return;
+          if (performance.now() - requestedAt > 1200) return;
+          this.emitVoiceClip(key, decoded, cooldown, gainScale);
+        }).catch(() => {});
         return;
       }
+      this.emitVoiceClip(key, clip, cooldown, gainScale);
+    },
+
+    emitVoiceClip(key, clip, cooldown, gainScale) {
+      if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
       const now = performance.now() / 1000;
       if (cooldown > 0 && this.lastSay[key] && now - this.lastSay[key] < cooldown) return;
       this.lastSay[key] = now;
@@ -418,8 +469,21 @@ const AudioSys = (() => {
       this.bgmTimer = setInterval(() => this.scheduleBGM(), 70);
     },
     scheduleBGM() {
+      if (!this.ctx || !this.bgmGain) return;
       const STEP = 0.142 / this.bgmTempo;
-      while (this.bgmNextTime < this.ctx.currentTime + 0.25) {
+      const now = this.ctx.currentTime;
+      if (this.ctx.state !== 'running') {
+        this.bgmNextTime = now + 0.08;
+        return;
+      }
+      // 主线程卡顿或后台定时器节流后，跳过已过期的节拍，避免几百个音符在 when=0 同时爆发
+      if (this.bgmNextTime < now - 0.08) {
+        const skip = Math.ceil((now - 0.08 - this.bgmNextTime) / STEP);
+        this.bgmStep += skip;
+        this.bgmNextTime += skip * STEP;
+      }
+      let guard = 0;
+      while (this.bgmNextTime < this.ctx.currentTime + 0.25 && guard++ < 32) {
         const i = this.bgmStep % 128;
         const bar = Math.floor(i / 16);
         const stepInBar = i % 16;
@@ -631,8 +695,17 @@ const AudioSys = (() => {
     },
 
     duckBGM(ducked) {
+      this.bgmDucked = !!ducked;
       if (!this.ctx || !this.bgmGain) return;
-      this.bgmGain.gain.linearRampToValueAtTime(ducked ? 0.1 : 0.40, this.ctx.currentTime + 0.3);
+      const now = this.ctx.currentTime;
+      const gain = this.bgmGain.gain;
+      if (typeof gain.cancelAndHoldAtTime === 'function') {
+        gain.cancelAndHoldAtTime(now);
+      } else {
+        gain.cancelScheduledValues(now);
+        gain.setValueAtTime(gain.value, now);
+      }
+      gain.linearRampToValueAtTime(ducked ? 0.1 : 0.40, now + 0.3);
     },
 
     /* ---------- 首页、局内与暂停界面音量控件绑定 ---------- */

@@ -771,8 +771,9 @@ const HomeStage = (() => {
       if (portrait) {
         normCamPos.set(pointer.x * 0.60 + driftX, 3.95 - pointer.y * 0.32 + driftY, 12.4);
         normCamLook.set(0, 1.55, 0);
-        fitCamPos.set(stageX, stageY + 1.55 + fitting.pitch * 1.6, 5.45);
-        fitCamLook.set(stageX, stageY + 1.18, stageZ);
+        const fitZ = camera.aspect < 0.62 ? 7.15 : camera.aspect < 0.8 ? 6.35 : 5.6;
+        fitCamPos.set(stageX, stageY + 1.62 + fitting.pitch * 1.6, fitZ);
+        fitCamLook.set(stageX, stageY + 1.04, stageZ);
       } else {
         const camZ = THREE.MathUtils.lerp(13.2, 11.4, wide);
         normCamPos.set(0.15 + pointer.x * 0.78 + driftX, 3.45 - pointer.y * 0.38 + driftY, camZ);

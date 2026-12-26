@@ -25,18 +25,28 @@
 
   button.addEventListener('click', requestStart);
   window.addEventListener('keydown', startFromKeyboard);
+  const preloadGame = document.querySelector('link[rel="preload"][href^="game.js"]');
   const game = document.createElement('script');
-  game.src = 'game.js?v=20261203';
+  game.src = preloadGame?.getAttribute('href') || 'game.js?v=20261228';
   function handoff() {
     button.removeEventListener('click', requestStart);
     window.removeEventListener('keydown', startFromKeyboard);
     button.disabled = false;
   }
   function showRetry() {
-    handoff();
+    button.removeEventListener('click', requestStart);
+    window.removeEventListener('keydown', startFromKeyboard);
+    button.disabled = false;
     label.textContent = '重试启动';
     document.getElementById('loading-stage').textContent = '游戏启动遇到问题';
-    button.addEventListener('click', () => location.reload(), { once: true });
+    const retry = () => location.reload();
+    button.addEventListener('click', retry, { once: true });
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement) return;
+      e.preventDefault();
+      retry();
+    }, { once: true });
   }
   game.onload = () => {
     if (!document.documentElement.classList.contains('game-mounted')) {

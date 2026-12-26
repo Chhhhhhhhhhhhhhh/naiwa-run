@@ -18,9 +18,41 @@ camera.add(speedLines.mesh);
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.floor(Math.random() * a.length)];
+// 赛道生成专用可复现随机数（Mulberry32）：同一种子生成完全一致的障碍/货车/奶瓶路线，支持好友同图挑战
+function nextSeedRand() {
+  let t = (G.rngState = (G.rngState + 0x6D2B79F5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const sRand = (a, b) => a + nextSeedRand() * (b - a);
+const sChance = p => nextSeedRand() < p;
+const sPick = arr => arr[Math.floor(nextSeedRand() * arr.length)];
+const CHALLENGE_PARAMS = (() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const rawSeed = q.get('seed');
+    const rawTarget = q.get('target');
+    const seed = rawSeed && /^\d{1,10}$/.test(rawSeed) ? (Number(rawSeed) >>> 0) : null;
+    const target = rawTarget && Number.isFinite(Number(rawTarget)) ? Math.max(0, Math.floor(Number(rawTarget))) : 0;
+    return { seed, target };
+  } catch (e) { return { seed: null, target: 0 }; }
+})();
+const challengeState = {
+  active: CHALLENGE_PARAMS.seed !== null,
+  seed: CHALLENGE_PARAMS.seed,
+  target: CHALLENGE_PARAMS.target || 0,
+};
+const haptic = pattern => {
+  if (handheld && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try { navigator.vibrate(pattern); } catch (e) {}
+  }
+};
+let activeTouch = null;
 
 const LANE_X = [-2.4, 0, 2.4];
 const GRAVITY = 26, JUMP_V = 8.4;
+const JUMP_BUFFER_TIME = 0.12, COYOTE_TIME = 0.085;
 const DISTRICT_LENGTH = 220;
 const DISTRICTS = [
   { name: '奶娃大学城', buildings: [['CampusLibrary', '图书馆', 0xc48a70],
@@ -37,60 +69,15 @@ const DISTRICTS = [
       farHill: 0xadc7bd, nearHill: 0x8ba99b, grass: 0xe9f1d6, sun: 0xffead2 } },
 ];
 const districtAt = pos => DISTRICTS[Math.floor(Math.max(0, pos) / DISTRICT_LENGTH) % DISTRICTS.length];
-const MENU_TIPS = [
-  '温馨提示：跑不过 DDL 是正常的',
-  '温馨提示：奶娃饿了就要喝奶',
-  '温馨提示：摸鱼跑两把，班味减半',
-  '温馨提示：早八再赶，也别撞闹钟',
-  '温馨提示：画饼虽大，奶蛋能过',
-  '温馨提示：低头看手机，抬头撞手机',
-  '温馨提示：如何呢，又能怎？先跑一把再说',
-  '温馨提示：牌没有问题，继续跑',
-  '温馨提示：过程基础，走位不基础',
-  '温馨提示：敬自己一杯，然后接着跑',
-  '温馨提示：助我破鼎，破的是自己的纪录',
-  '温馨提示：来财！来分！来点奶币！',
-  '温馨提示：爱你老己，别撞货车',
-  '温馨提示：活人感拉满的一局',
-  '温馨提示：赛博对账：你欠自己一个高分',
-  '温馨提示：从从容容游刃有余，别连滚带爬',
-  '温馨提示：我要验牌——验的是你的走位',
-  '温馨提示：我去，不早说，差点撞上',
-  '温馨提示：蒜鸟蒜鸟，这局不算',
-  '温馨提示：真没空陪你闹了，奶娃要冲了',
-  '温馨提示：低山臭水遇知音，高架桥上遇货车',
-  '温馨提示：不知道，我的走位很曼妙',
-  '温馨提示：村咖营业中，奶娃快跑营业中',
-  '温馨提示：小镇做题家，也在努力跑图',
-  '温馨提示：千百次练习只为这一刻——先跑起来',
-  '温馨提示：情绪价值 +1 奶币',
-];
-const PAUSE_TITLES = ['摸鱼中…', '战术暂停', '中场休息', '装死中…', '赛博挂机', '先喘口气', '奶娃系鞋带', '暂停即胜利'];
-const PAUSE_QUIPS = [
-  '如何呢，又能怎？先歇一下。',
-  '敬自己一杯，再继续卷。',
-  '牌没有问题，随时继续。',
-  '助我破鼎——先补个蓝。',
-  '从从容容暂停，游刃有余继续。',
-  '真没空陪你闹了，但还是停了。',
-  '我去，不早说，先暂停。',
-  '蒜鸟蒜鸟，就不跑了。',
-  '爱你老己，先保命。',
-  '预制暂停，随时加热。',
-  '低山臭水遇知音，暂停一下遇自己。',
-  '不知道，我的走位很曼妙。',
-  '活人感：会暂停的奶娃。',
-  '赛博对账：暂停不算输。',
-];
+const PAUSE_TITLES = ['暂停', '摸鱼中…', '战术暂停', '中场休息', '先喘口气'];
 const OVER_TITLES = ['芭比Q了！', '饿~', '破防了！', '奶娃倒下了'];
 const VERDICTS = {
-  low: ['奶娃：我还没喝够奶呢！', '这就饿了？再跑两口奶！', '开局即下班，奶娃躺平。'],
+  low: ['还没喝够奶呢！', '这就饿了？再来！', '开局即下班，先躺平。'],
   mid: ['有点东西，但不多。', '已读乱回式跑法。', '卷王看了直摇头。'],
-  high: ['可以，这很卷王。', '背手负鼠：已经很累但还得跑。', '这跑法，我要验牌！'],
+  high: ['可以，这很卷王。', '背手负鼠：很累但还得跑。', '这跑法，我要验牌！'],
   pro: ['这操作，666！', '导师看了都沉默。'],
-  god: ['遥遥领先！建议直接保研。', '雪山救狐狸级操作！爱你老己！'],
+  god: ['遥遥领先！建议直接保研。', '雪山救狐狸级操作！'],
 };
-const OVER_FEET = ['奶娃倒下了，但没完全倒下', '再来一把，班味就没了', '本次摸鱼已存档', '失败是成功之母，奶是奶娃之母', '奶娃：明天再卷'];
 const TRUCK_COLORS = [0xf6c536, 0xffd147, 0xebb52d];
 const TRUCK = Models.truckGeometry;
 const TRUCK_TYPES = {
@@ -102,7 +89,7 @@ const TRUCK_TYPES = {
 };
 const OVERDRIVE_START = 3000;
 const OVERDRIVE_GRACE = 8;
-const CHASE_DURATION_OVERDRIVE = 7.6;
+const CHASE_DURATION_OVERDRIVE = OVERDRIVE_GRACE;
 const OVERDRIVE_COLORS = {
   sky: 0x5c2b4f, horizon: 0xff9a62, distance: 0xe3a88b,
   farHill: 0x9c656c, nearHill: 0x7b4c58, grass: 0xc29e7d, sun: 0xffb478,
@@ -145,13 +132,13 @@ const HARD_TRUCK_LAYOUTS = [
   { route: [['longramptruck', 0], ['longtruck', 1]], parallel: 'truck' },
   { route: [['ramptruck', 0], ['longtruck', 0]], parallel: 'longtruck' },
 ];
-const STREET_TOP = { alarm: 0.7, gang: 0.7, bing: 2.3, thanos: 2.25, emo: 2.28, phone: 2.3 };
+const STREET_TOP = { alarm: 0.7, gang: 0.7, chalk: 0.72, bing: 2.3, thanos: 2.25, emo: 2.28, phone: 2.3 };
 const AIR_FLIP_DUR = 0.62; // 一次跳跃的滞空时间，正好转满一圈
 const SLIDE_DURATION = 0.75;
 const SPRINT_DURATION = 7.0;
 const JETPACK_ALTITUDE = 10.2; // 高于人行天桥顶棚（8.95m）与两侧建筑屋顶，畅飞无阻
 const JETPACK_SPEED_MULT = 1.55;
-const CHASE_DURATION = 4.8;
+const CHASE_DURATION = 5;
 const CHASE_TRAIL_METRES = 12;
 const CAPTURE_LENGTH = 1.4;
 const CAPTURE_REACH = 0.38;
@@ -174,7 +161,7 @@ let bloomEnabled = (() => {
 const gfxToggleBtn = document.getElementById('btn-gfx-toggle');
 function syncGfxToggleUI() {
   if (!gfxToggleBtn) return;
-  gfxToggleBtn.textContent = bloomEnabled ? '✨ 高画质（辉光）' : '⚡ 流畅模式（无后效）';
+  gfxToggleBtn.textContent = bloomEnabled ? '✨ 高画质' : '⚡ 流畅';
   gfxToggleBtn.classList.toggle('is-lite', !bloomEnabled);
 }
 if (gfxToggleBtn) {
@@ -214,6 +201,13 @@ const G = {
   grounded: true, jumping: false, jumpFrom: 0, speedTier: 0, chaseTime: 0, chaseActive: false, chaseFromStumble: false,
   lastRoofTruck: null, lastAchScore: -1, lastHitType: null, runSettled: false,
   motion: '', motionUntil: 0, capture: null, roofHintUntil: 0,
+  seed: 0, rngState: 1,
+  jumpBuffer: 0, coyote: COYOTE_TIME, nearMissSlow: 0, nearMissCooldown: 0,
+  combo: 0, comboTimer: 0, comboMult: 1, maxCombo: 0, maxComboMult: 1,
+  nearMissCount: 0, elbowCount: 0,
+  chalkShots: [], nextChalkPos: OVERDRIVE_START + 85, chalkHintUntil: 0,
+  passUsed: false, passGlowUntil: 0, invuln: 0, chalkTeacherT: 0,
+  bonusBandSpawned: -1, bandHintUntil: 0,
   best: Math.max(0, +(safeStoreGet('naiwa-best-distance') || 0) || 0),
 };
 
@@ -377,6 +371,7 @@ if (typeof ShopSys !== 'undefined') {
         homeStage.setFittingMode(open);
         needsRender = true;
       }
+      document.body.classList.toggle('shop-modal-open', Boolean(open));
       syncPlayerCosmetics();
     });
   }
@@ -707,6 +702,17 @@ function updateChaser(dt) {
     animateChaser(intro.dAction, dt, intro.dSpeed);
     return;
   }
+  if (G.chalkTeacherT > 0 && G.state === 'play') {
+    G.chalkTeacherT = Math.max(0, G.chalkTeacherT - dt);
+    const t = G.chalkTeacherT;
+    const enter = t > 1.05 ? (1.35 - t) / 0.3 : t < 0.3 ? t / 0.3 : 1;
+    const sideOff = G.px >= 0 ? -1.65 : 1.65;
+    chaser.visible = true;
+    chaser.position.set(G.px * 0.45 + sideOff * (1.15 - 0.15 * enter), 0, 6.3 - 2.1 * enter);
+    chaser.rotation.set(0, Math.PI, 0);
+    animateChaser('Grab', dt, 1.25);
+    return;
+  }
   if (G.state === 'play') trackRunner();
   chaser.visible = false;
   if (!G.chaseActive || (G.state !== 'play' && G.state !== 'dying')) return;
@@ -738,6 +744,57 @@ function updateChaser(dt) {
 
 /* ---------- 对象池 ---------- */
 const pool = {};
+let chalkGeos = null;
+function createChalkMesh() {
+  if (!chalkGeos) {
+    chalkGeos = {
+      box: new THREE.BoxGeometry(1.05, 0.42, 0.75),
+      stripe: new THREE.BoxGeometry(1.08, 0.1, 0.78),
+      stick: new THREE.CylinderGeometry(0.075, 0.075, 0.62, 10),
+      ring: new THREE.RingGeometry(1.12, 1.44, 32),
+      disc: new THREE.CircleGeometry(1.12, 28),
+      matBox: applySharedToon(0xe23b2e),
+      matStripe: applySharedToon(0xfff3d1),
+      matStick: applySharedToon(0xffffff),
+      matDisc: Models.applyWorldBend(new THREE.MeshBasicMaterial({
+        color: 0xff2e1f, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false,
+      })),
+    };
+  }
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(chalkGeos.box, chalkGeos.matBox);
+  box.position.y = 0.21;
+  const stripe = new THREE.Mesh(chalkGeos.stripe, chalkGeos.matStripe);
+  stripe.position.y = 0.24;
+  g.add(box, stripe);
+  for (let i = -1; i <= 1; i++) {
+    const st = new THREE.Mesh(chalkGeos.stick, chalkGeos.matStick);
+    st.rotation.z = Math.PI / 2;
+    st.position.set(0, 0.5, i * 0.2);
+    g.add(st);
+  }
+  const ringMat = applySharedBasicRing();
+  const ring = new THREE.Mesh(chalkGeos.ring, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.07;
+  g.add(ring);
+  const disc = new THREE.Mesh(chalkGeos.disc, chalkGeos.matDisc);
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.055;
+  g.add(disc);
+  g.userData.groundRing = ring;
+  g.userData.groundDisc = disc;
+  g.userData.poolKey = '';
+  return g;
+}
+function applySharedToon(color) {
+  return Models.applyWorldBend(new THREE.MeshToonMaterial({ color }));
+}
+function applySharedBasicRing() {
+  return Models.applyWorldBend(new THREE.MeshBasicMaterial({
+    color: 0xff3b2f, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false,
+  }));
+}
 function acquire(kind, type) {
   const key = kind + ':' + type;
   (pool[key] = pool[key] || []);
@@ -745,13 +802,18 @@ function acquire(kind, type) {
   if (!m) {
     const T = TRUCK_TYPES[type];
     m = kind === 'obs'
-      ? (T ? (T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long)) : Models.obstacle(type))
+      ? (type === 'chalk' ? createChalkMesh() : (T ? (T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long)) : Models.obstacle(type)))
       : kind === 'meme' ? Models.memeBall()
       : kind === 'powder' ? Models.milkPowder()
       : kind === 'coin' ? Models.coin() : Models.power(type);
   }
   m.rotation.set(0, 0, 0);
   m.scale.set(1, 1, 1);
+  if (type === 'chalk' && m.userData.groundRing) {
+    m.userData.groundRing.visible = true;
+    m.userData.groundRing.material.opacity = 0.78;
+    if (m.userData.groundDisc) m.userData.groundDisc.visible = true;
+  }
   if (kind === 'obs' && TRUCK_TYPES[type]) {
     m.userData.sign.visible = true;
     if (m.userData.rampSign) m.userData.rampSign.visible = true;
@@ -783,17 +845,37 @@ function prewarmPools(progress, ready) {
   schedule('powder:powder', 14, Models.milkPowder);
   for (const type of ['shield', 'sprint', 'magnet']) schedule('power:' + type, 3, () => Models.power(type));
   for (const type of PREWARM_OBSTACLES) schedule('obs:' + type, 3, () => Models.obstacle(type));
+  schedule('obs:chalk', 3, createChalkMesh);
   for (const type of Object.keys(TRUCK_TYPES)) {
     const T = TRUCK_TYPES[type];
     schedule('obs:' + type, 2, () => T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long));
   }
   schedule('meme:jntm', 1, Models.memeBall);
   jobs.push(() => { Models.alleyFiller(0); Models.alleyFiller(1); Models.crosswalk(); });
+  // 池内模型预热时未挂在场景里，必须主动挂载并 compile，否则首次撞飞/首次遭遇时仍会现场编译材质造成卡顿
+  jobs.push(() => {
+    const attached = [];
+    for (const list of Object.values(pool)) {
+      for (const m of list) {
+        scene.add(m);
+        attached.push(m);
+      }
+    }
+    const flash = makeSkyFlash();
+    flash.visible = false;
+    scene.add(flash);
+    attached.push(flash);
+    try { renderer.compile(scene, camera); } catch (e) { console.warn('材质预热编译跳过', e); }
+    for (const m of attached) scene.remove(m);
+  });
   let next = 0;
   function warmFrame() {
     const deadline = performance.now() + 4;
     const end = Math.min(jobs.length, next + 9);
-    while (next < end && performance.now() < deadline) jobs[next++]();
+    while (next < end && performance.now() < deadline) {
+      const job = jobs[next++];
+      try { job(); } catch (e) { console.warn('预热资源跳过异常项', e); }
+    }
     progress(jobs.length ? next / jobs.length : 1);
     if (next < jobs.length) requestAnimationFrame(warmFrame);
     else ready();
@@ -821,12 +903,12 @@ function spawnAerialPowder() {
   while (G.sprint > 0 && G.nextPowderPos <= G.jetFlightEnd && G.nextPowderPos < G.distance + 135) {
     addMilkPowder(LANE_X[G.powderLane], G.nextPowderPos);
     G.powderStreak++;
-    if (G.powderStreak >= 2 + (Math.random() < 0.45 ? 1 : 0)) {
+    if (G.powderStreak >= 2 + (sChance(0.45) ? 1 : 0)) {
       const dirs = G.powderLane === 0 ? [1] : G.powderLane === 2 ? [-1] : [-1, 1];
-      G.powderLane += pick(dirs);
+      G.powderLane += sPick(dirs);
       G.powderStreak = 0;
     }
-    G.nextPowderPos += rand(17.5, 22.5);
+    G.nextPowderPos += sRand(17.5, 22.5);
   }
 }
 const COIN_SPACING = 4.8;
@@ -852,11 +934,11 @@ function pickPowerType(pos) {
   const over = pos >= OVERDRIVE_START;
   // 火箭属于高收益道具（概率上调 +10%：常规 25%，3000m 狂暴后 19%、冷却 560–780m）
   const rocketChance = over ? 0.19 : 0.25;
-  if (pos >= G.nextRocketAllowed && G.sprint <= 0 && Math.random() < rocketChance) {
-    G.nextRocketAllowed = pos + (over ? rand(560, 780) : rand(360, 520));
+  if (pos >= G.nextRocketAllowed && G.sprint <= 0 && sChance(rocketChance)) {
+    G.nextRocketAllowed = pos + (over ? sRand(560, 780) : sRand(360, 520));
     return 'sprint';
   }
-  return Math.random() < (over ? 0.36 : 0.52) ? 'shield' : 'magnet';
+  return sChance(over ? 0.36 : 0.52) ? 'shield' : 'magnet';
 }
 function addPower(laneX, pos, type = pickPowerType(pos)) {
   G.objects.push({ kind: 'power', type, wx: laneX, trackPos: pos, resolved: false, seed: Math.random() * 10, mesh: acquire('power', type) });
@@ -918,13 +1000,13 @@ function roofCoins(truck, arrival = null, departure = Infinity) {
 }
 function extendConvoy(from, type, laneX, opening) {
   const end = truckEnd(from);
-  const takeoff = end - (opening ? 2.65 : rand(2.55, 3.15));
+  const takeoff = end - (opening ? 2.65 : sRand(2.55, 3.15));
   const speed = runningSpeed(takeoff);
   const arrival = takeoff + speed * JUMP_TIME;
   const { ramp, long } = TRUCK_TYPES[type];
   // 以预计落点反推下一辆车的位置，给短车的落点也留出前后余量。
   const landingOffset = opening ? (ramp ? -0.95 : 4.95)
-    : ramp ? -rand(0.75, 1.35) : long ? rand(2.8, 3.8) : rand(2.15, 2.65);
+    : ramp ? -sRand(0.75, 1.35) : long ? sRand(2.8, 3.8) : sRand(2.15, 2.65);
   const entrance = Math.max(end + 3.2, arrival - landingOffset - (ramp ? TRUCK.rampLength : 0));
   const truck = placeTruck(type, laneX, entrance);
   const direction = -Math.sign(laneX - from.wx) * Math.PI / 5;
@@ -932,9 +1014,9 @@ function extendConvoy(from, type, laneX, opening) {
   return { truck, takeoff, arrival };
 }
 function nextTruckLayout(overdrive = false) {
-  if (overdrive && Math.random() < 0.55) {
+  if (overdrive && sChance(0.55)) {
     const hardChoices = HARD_TRUCK_LAYOUTS.filter(l => l !== G.lastTruckLayout);
-    const chosen = pick(hardChoices.length ? hardChoices : HARD_TRUCK_LAYOUTS);
+    const chosen = sPick(hardChoices.length ? hardChoices : HARD_TRUCK_LAYOUTS);
     G.lastTruckLayout = chosen;
     return chosen;
   }
@@ -942,7 +1024,7 @@ function nextTruckLayout(overdrive = false) {
   const choices = G.truckDeck.length > 1
     ? G.truckDeck.filter(layout => layout !== G.lastTruckLayout)
     : G.truckDeck;
-  const layout = pick(choices);
+  const layout = sPick(choices);
   G.truckDeck.splice(G.truckDeck.indexOf(layout), 1);
   G.lastTruckLayout = layout;
   return layout;
@@ -953,10 +1035,10 @@ function spawnConvoy(pos) {
   const { route, parallel } = opening ? OPENING_TRUCK_LAYOUT : nextTruckLayout(overdrive);
   const adjacentTrucks = opening || route.some(([, lane]) => lane === 1);
   const previousLane = G.openLane;
-  G.openLane = pick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2] && (!adjacentTrucks || x !== 0)));
+  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2] && (!adjacentTrucks || x !== 0)));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const lanes = LANE_X.filter(x => x !== G.openLane);
-  if (opening ? lanes[0] !== 0 : Math.random() < 0.5) lanes.reverse();
+  if (opening ? lanes[0] !== 0 : sChance(0.5)) lanes.reverse();
   const [entryType, entryLane] = route[0];
   let truck = placeTruck(entryType, lanes[entryLane], pos);
   let arrival = null;
@@ -969,52 +1051,116 @@ function spawnConvoy(pos) {
   roofCoins(truck, arrival);
   let end = truckEnd(truck);
   if (parallel) {
-    const staggered = placeTruck(parallel, lanes[1], pos + rand(1.8, 5.7));
+    const staggered = placeTruck(parallel, lanes[1], pos + sRand(1.8, 5.7));
     if (TRUCK_TYPES[parallel].ramp) roofCoins(staggered);
     end = Math.max(end, truckEnd(staggered));
   }
   const coinStart = previousLane === G.openLane ? pos : pos + COIN_SPACING;
   addCoinRow(G.openLane, coinStart, Math.max(1, Math.floor((end - coinStart) / COIN_SPACING) + 1));
-  G.nextConvoy = end + (overdrive ? rand(28, 48) : rand(44, 78));
+  G.nextConvoy = end + (overdrive ? sRand(28, 48) : sRand(44, 78));
   return end;
 }
 function spawnShieldRun(pos) {
-  const lane = G.openLane === 0 ? pick([LANE_X[0], LANE_X[2]]) : 0;
+  const lane = G.openLane === 0 ? sPick([LANE_X[0], LANE_X[2]]) : 0;
   addPower(lane, pos, 'shield');
   const truck = placeTruck('truck', lane, pos + 10);
   addCoinRow(G.openLane, pos + 1.2, 4);
   const end = truckEnd(truck);
   // 3000m 后护盾保底路线间隔拉长（从 115–165m 延至 280–400m），显著提高生存含金量
-  G.nextShieldRun = end + (pos >= OVERDRIVE_START ? rand(280, 400) : rand(115, 165));
+  G.nextShieldRun = end + (pos >= OVERDRIVE_START ? sRand(280, 400) : sRand(115, 165));
   return end;
 }
 function spawnOncomingWave(pos) {
   // 3000m 狂暴模式专属：来车预警清空路段（必留至少 1 条完全安全通道，绝不与静态障碍穿模）
   const previousLane = G.openLane;
-  G.openLane = pick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
+  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const sides = LANE_X.filter(x => x !== G.openLane);
-  if (Math.random() < 0.5) sides.reverse();
+  if (sChance(0.5)) sides.reverse();
 
-  const doubleCar = pos >= OVERDRIVE_START + 1400 || Math.random() < 0.65;
+  const doubleCar = pos >= OVERDRIVE_START + 1400 || sChance(0.65);
   const stepMult = 1 + Math.floor(Math.max(0, pos - OVERDRIVE_START) / 100) * 0.02;
   const first = addObs('oncoming', sides[0], pos + 40);
   first.oncoming = true;
-  first.moveSpeed = rand(10.5, 13.5) * 1.1 * stepMult;
+  first.moveSpeed = sRand(10.5, 13.5) * 1.1 * stepMult;
 
   let end = pos + 44;
   if (doubleCar) {
     const second = addObs('oncoming', sides[1], pos + 56);
     second.oncoming = true;
-    second.moveSpeed = rand(10.5, 13.5) * 1.1 * stepMult;
+    second.moveSpeed = sRand(10.5, 13.5) * 1.1 * stepMult;
     end = pos + 58;
   }
   const coinStart = previousLane === G.openLane ? pos : pos + COIN_SPACING;
   addCoinRow(G.openLane, coinStart, Math.max(3, Math.floor((end - 6 - coinStart) / COIN_SPACING) + 1));
-  G.nextOncoming = end + rand(95, 155);
+  G.nextOncoming = end + sRand(95, 155);
   return end;
 }
+// 奶瓶雨奖励关：每逢整 1000 米（跳过 3000 米狂暴转场本身）开启一段 135m 无高压纯奶瓶狂欢走廊
+const BONUS_BAND_SPAN = 135;
+const BONUS_BAND_PAD = 24;
+function bonusBandBase(pos) {
+  if (pos < 1000) return 0;
+  const base = Math.floor(pos / 1000) * 1000;
+  return base === OVERDRIVE_START ? 0 : base;
+}
+function inBonusBand(pos) {
+  const base = bonusBandBase(pos);
+  return base > 0 && pos >= base + BONUS_BAND_PAD && pos < base + BONUS_BAND_PAD + BONUS_BAND_SPAN;
+}
+function purgeBonusBandObstacles() {
+  if (!G.objects.length || G.distance > 200000) return;
+  let write = 0;
+  const removedTrucks = [];
+  for (const o of G.objects) {
+    let drop = false;
+    if (o.kind === 'obs' && !o.destroyed) {
+      const T = TRUCK_TYPES[o.type];
+      const nearP = o.trackPos - (T ? (T.half + (T.ramp ? TRUCK.rampLength : 0)) : 1.5);
+      const farP = T ? truckEnd(o) : o.trackPos + 1.5;
+      // 覆盖货车整车/斜坡跨度，跨界压进奖励走廊的一律清掉
+      const b1 = bonusBandBase(nearP), b2 = bonusBandBase(farP);
+      for (const bBase of [b1, b2]) {
+        if (bBase > 0) {
+          const s0 = bBase + BONUS_BAND_PAD, s1 = s0 + BONUS_BAND_SPAN;
+          if (farP >= s0 && nearP <= s1) { drop = true; break; }
+        }
+      }
+      if (drop && T) removedTrucks.push(o);
+    } else if (o.kind === 'coin' && o.truck) {
+      for (const tr of removedTrucks) {
+        if (o.truck === tr) { drop = true; break; }
+      }
+    }
+    if (drop) { o.resolved = true; release(o); continue; }
+    G.objects[write++] = o;
+  }
+  G.objects.length = write;
+}
 function spawnPattern(pos) {
+  const bBase = bonusBandBase(pos);
+  if (bBase > 0 && pos >= bBase && pos < bBase + BONUS_BAND_PAD) {
+    return bBase + BONUS_BAND_PAD; // 奖励走廊前的缓冲带不刷障碍，防止车队尾巴伸进奶瓶雨
+  }
+  if (bBase > 0 && pos >= bBase + BONUS_BAND_PAD && pos < bBase + BONUS_BAND_PAD + BONUS_BAND_SPAN) {
+    // 奖励走廊内部不刷障碍/车队/来车，只刷密集波浪奶瓶 + 入口磁吸小羊
+    G.nextConvoy = Math.max(G.nextConvoy, bBase + BONUS_BAND_PAD + BONUS_BAND_SPAN + 45);
+    G.nextShieldRun = Math.max(G.nextShieldRun, bBase + BONUS_BAND_PAD + BONUS_BAND_SPAN + 50);
+    if (bBase >= OVERDRIVE_START) G.nextOncoming = Math.max(G.nextOncoming, bBase + BONUS_BAND_PAD + BONUS_BAND_SPAN + 55);
+    if (G.bonusBandSpawned !== bBase) {
+      G.bonusBandSpawned = bBase;
+      addPower(G.openLane, pos + 3, 'magnet');
+    }
+    for (let i = 0; i < 7; i++) {
+      const p = pos + i * 1.85;
+      const wave = Math.round(1 + 1.02 * Math.sin((p - bBase) * 0.095));
+      const wLane = Math.max(0, Math.min(2, wave));
+      const otherLane = (wLane + (i % 2 === 0 ? 1 : 2)) % 3;
+      addCoin(LANE_X[wLane], p, 0);
+      addCoin(LANE_X[otherLane], p + 0.7, i % 3 === 0 ? 1.1 : 0);
+    }
+    return pos + 12.4;
+  }
   const overdrive = pos >= OVERDRIVE_START;
   if (overdrive && pos >= G.nextOncoming) return spawnOncomingWave(pos);
   if (pos >= G.nextConvoy) return spawnConvoy(pos);
@@ -1022,23 +1168,23 @@ function spawnPattern(pos) {
 
   // 让奶瓶始终跟着可通行的车道，每组过去后留出下一次换道的距离。
   const previousLane = G.openLane;
-  G.openLane = pick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
+  G.openLane = sPick(LANE_X.filter(x => Math.abs(x - G.openLane) <= LANE_X[2]));
   addLaneChangeCoins(previousLane, G.openLane, pos);
   const sides = LANE_X.filter(x => x !== G.openLane);
-  if (Math.random() < 0.5) sides.reverse();
+  if (sChance(0.5)) sides.reverse();
   const rowPool = overdrive ? HARD_STREET_ROWS : STREET_ROWS;
-  const row = pick(rowPool.filter(pattern => pattern !== G.lastStreetRow));
+  const row = sPick(rowPool.filter(pattern => pattern !== G.lastStreetRow));
   G.lastStreetRow = row;
   let end = pos + 6.4;
   for (const [i, slot] of row.entries()) {
     const lane = sides[i];
     // 3000m 后偶发 12% 概率在边路补刷道具（比常规稀缺），保证长跑仍有翻盘博弈
-    if (overdrive && i === 1 && slot !== 'truck' && Math.random() < 0.12) {
+    if (overdrive && i === 1 && slot !== 'truck' && sChance(0.12)) {
       addPower(lane, pos);
       continue;
     }
     if (slot === 'truck') {
-      const truck = placeTruck(pick(['truck', 'ramptruck', 'longtruck', 'longramptruck']), lane, pos);
+      const truck = placeTruck(sPick(['truck', 'ramptruck', 'longtruck', 'longramptruck']), lane, pos);
       if (TRUCK_TYPES[truck.type].ramp) roofCoins(truck);
       end = Math.max(end, truckEnd(truck));
     } else if (slot === 'meme') addMeme(lane, pos + 1.2);
@@ -1046,18 +1192,18 @@ function spawnPattern(pos) {
     else {
       const variants = slot === 'low' ? ['alarm', 'gang'] : ['thanos', 'emo', 'phone'];
       const obstaclePos = pos + 2.4;
-      addObs(slot === 'bing' ? slot : pick(variants), lane, obstaclePos);
+      addObs(slot === 'bing' ? slot : sPick(variants), lane, obstaclePos);
       if (slot === 'low') addLowObstacleCoins(lane, obstaclePos);
     }
   }
   // 3000m 狂暴模式核心：主通道以 62%→75% 概率放置「必跳(闹钟/栏杆)」或「必滑(画饼)」形成全三车道组合阵，100% 有解
   const fullBlockChance = overdrive ? Math.min(0.75, 0.62 + (pos - OVERDRIVE_START) * 0.00004) : 0;
   let openBlocked = null;
-  if (overdrive && Math.random() < fullBlockChance) {
-    openBlocked = Math.random() < 0.52 ? 'low' : 'bing';
+  if (overdrive && sChance(fullBlockChance)) {
+    openBlocked = sChance(0.52) ? 'low' : 'bing';
     const openObsPos = previousLane !== G.openLane ? pos + 3.4 : pos + 2.6;
     if (openBlocked === 'low') {
-      addObs(pick(['alarm', 'gang']), G.openLane, openObsPos);
+      addObs(sPick(['alarm', 'gang']), G.openLane, openObsPos);
       addLowObstacleCoins(G.openLane, openObsPos);
       end = Math.max(end, pos + 9.2); // 留足落地缓冲，杜绝跳进下一排死局
     } else {
@@ -1319,14 +1465,20 @@ function ensureWorld() {
   if (menu) return;
 
   if (G.nextSpawn < G.distance + 150) {
+    const fromPos = G.nextSpawn;
     const end = spawnPattern(G.nextSpawn);
-    // 3000m 前封顶 11.5m；3000m 狂暴后收紧至 9.6 → 8.4m，提升高频走位压迫感
-    const gap = end >= OVERDRIVE_START
-      ? Math.max(8.4, 9.6 - Math.min(1.2, (end - OVERDRIVE_START) * 0.0005))
-      : Math.min(11.5, Math.max(6.4, 5.2 + runningSpeed(end) * 0.22));
+    const bBase = bonusBandBase(fromPos);
+    const inBandSpawn = bBase > 0 && fromPos >= bBase && fromPos < bBase + BONUS_BAND_PAD + BONUS_BAND_SPAN;
+    // 奶瓶雨走廊内连续铺满不留空档；平时 3000m 前封顶 11.5m，狂暴后收紧至 9.6 → 8.4m
+    const gap = inBandSpawn
+      ? 0.1
+      : (end >= OVERDRIVE_START
+        ? Math.max(8.4, 9.6 - Math.min(1.2, (end - OVERDRIVE_START) * 0.0005))
+        : Math.min(11.5, Math.max(6.4, 5.2 + runningSpeed(end) * 0.22)));
     G.nextSpawn = end + gap;
   }
   spawnAerialPowder();
+  purgeBonusBandObstacles();
   // 原地压缩数组，避免每帧 filter 生成新数组增加 GC 停顿。
   let write = 0;
   for (const o of G.objects) {
@@ -1392,7 +1544,7 @@ function makeSkyFlash() {
   return new THREE.Sprite(Models.applyWorldBend(new THREE.SpriteMaterial({ map: flashTexture, depthWrite: false, fog: false })));
 }
 
-function hasImpactPower() { return G.sprint > 0 || G.jetDescent > 0 || G.shield > 0; }
+function hasImpactPower() { return G.sprint > 0 || G.jetDescent > 0 || G.shield > 0 || G.invuln > 0; }
 
 function throwObstacle(obstacle) {
   if (G.sprint <= 0 && G.jetDescent <= 0 && G.shield > 0) G.shield--;
@@ -1440,11 +1592,15 @@ function throwObstacle(obstacle) {
   const throwBonus = shopMods().shieldThrowBonus || 0;
   if (throwBonus > 0) {
     G.bonusScore = (G.bonusScore || 0) + throwBonus;
-    G.score = Math.floor(G.distance) + G.bonusScore;
     popup(`肘开！+${throwBonus}米`, '#ffe788');
   } else {
     popup('肘开！', '#ffe788');
   }
+  G.elbowCount = (G.elbowCount || 0) + 1;
+  addCombo(2);
+  G.bonusScore += G.comboMult * 3;
+  G.score = Math.floor(G.distance) + G.bonusScore;
+  haptic(15);
 }
 
 function releaseFlight(flight) {
@@ -1485,6 +1641,173 @@ function updateFlyingObstacles(dt) {
   }
 }
 
+/* ---------- 新玩法系统：连击 / 擦身 / 老师粉笔头 / 奶瓶雨 / 皮肤特权 ---------- */
+const COMBO_WINDOW = 2.6;
+function comboMaxMult() { return shopSkins().crown ? 5 : 4; }
+function comboMultFor(n) { return Math.min(comboMaxMult(), 1 + Math.floor(n / 8)); }
+function addCombo(points) {
+  if (G.state !== 'play' || points <= 0) return;
+  const prevMult = G.comboMult;
+  const prevMilestone = Math.floor(G.combo / 25);
+  G.combo += points;
+  G.comboTimer = COMBO_WINDOW;
+  if (G.combo > G.maxCombo) G.maxCombo = G.combo;
+  G.comboMult = comboMultFor(G.combo);
+  if (G.comboMult > G.maxComboMult) G.maxComboMult = G.comboMult;
+  if (G.comboMult > prevMult) {
+    const col = G.comboMult >= 5 ? '#ffe66e' : G.comboMult === 4 ? '#ff9fcf' : G.comboMult === 3 ? '#d7b4ff' : '#8ef0c6';
+    popup(`🔥 连击 ×${G.comboMult}！`, col);
+    AudioSys.chime(587 * (1 + (G.comboMult - 2) * 0.22), 0.2, 0.16);
+    AudioSys.chime(880 * (1 + (G.comboMult - 2) * 0.2), 0.22, 0.12, 0.07);
+    G.chromaPulse = Math.max(G.chromaPulse, 0.35);
+    G.speedPulse = Math.max(G.speedPulse, 0.26);
+    haptic(18);
+  }
+  if (Math.floor(G.combo / 25) > prevMilestone) {
+    G.coins += 3;
+    achRecord('coin', { amount: 3, fromMagnet: false });
+    popup('连击奖励 +3🍼', '#8ef0c6');
+  }
+}
+function breakCombo() {
+  G.combo = 0;
+  G.comboTimer = 0;
+  G.comboMult = 1;
+}
+function triggerNearMiss() {
+  if (G.state !== 'play' || G.nearMissCooldown > 0 || G.sprint > 0 || G.invuln > 0) return;
+  G.nearMissCooldown = 0.68;
+  G.nearMissSlow = 0.085;
+  G.nearMissCount = (G.nearMissCount || 0) + 1;
+  addCombo(2);
+  const pts = 6 * G.comboMult;
+  G.bonusScore += pts;
+  G.score = Math.floor(G.distance) + G.bonusScore;
+  popup(`好险！擦身 +${pts}`, '#8ef0ff');
+  AudioSys.noise(0.13, 0.1, 1900, 0, 1.4);
+  AudioSys.chime(1318, 0.1, 0.09, 0.04);
+  landingRings.spawn(G.px, G.py, 0, 0x8ef0ff, 1.9, 0.26);
+  haptic(12);
+}
+function checkNearMisses() {
+  if (G.state !== 'play' || G.sprint > 0) return;
+  for (const o of G.objects) {
+    if (o.kind !== 'obs' || o.resolved || o.destroyed || o.chalkPending || o._nmChecked) continue;
+    const z = o.trackPos - G.distance;
+    if (z > -1.42) continue;
+    o._nmChecked = true;
+    if (z < -7) continue;
+    const dx = Math.abs(o.wx - G.px);
+    if (TRUCK_TYPES[o.type]) {
+      // 贴着货车侧面擦肩掠过（不在车顶高度上）
+      if (dx > 1.18 && dx < 2.05 && G.py < TRUCK.roofHeight - 0.3) triggerNearMiss();
+      continue;
+    }
+    const top = STREET_TOP[o.type] || 1;
+    const lateralGraze = dx > 1.1 && dx < 1.95;
+    const skimOver = top < 1.0 && dx < 0.95 && (G.py - top) > -0.02 && (G.py - top) < 0.55;
+    if (lateralGraze || skimOver) triggerNearMiss();
+  }
+}
+function spawnChalkThrow() {
+  const lanes = [0, 1, 2];
+  // Fisher-Yates 用赛道种子随机洗牌，保证可复现且不重复车道
+  for (let i = lanes.length - 1; i > 0; i--) {
+    const j = Math.floor(nextSeedRand() * (i + 1));
+    const tmp = lanes[i]; lanes[i] = lanes[j]; lanes[j] = tmp;
+  }
+  const count = (G.distance >= OVERDRIVE_START + 1500 && sChance(0.38)) ? 2 : 1;
+  const basePos = G.distance + 46;
+  for (let i = 0; i < count; i++) {
+    const laneX = LANE_X[lanes[i]];
+    const o = addObs('chalk', laneX, basePos + i * 3.5);
+    o.chalkPending = true;
+    o.chalkT = 0;
+    o.chalkDur = 1.12;
+    o.chalkStartX = G.px * 0.5 + (G.px >= 0 ? -1.6 : 1.6);
+  }
+  G.chalkTeacherT = 1.35;
+  G.nextChalkPos = G.distance + sRand(78, 112);
+  G.chalkHintUntil = G.t + 3.8;
+  AudioSys.tone(1568, 0.14, 'triangle', 0.1, 1046);
+  AudioSys.noise(0.18, 0.06, 2600, 0.08);
+  popup('⚠️ 老师扔粉笔！跳过或躲开红圈', '#ffb36b');
+  haptic(10);
+}
+function updateChalkFlights(simDt) {
+  for (const o of G.objects) {
+    if (o.type !== 'chalk') continue;
+    const ring = o.mesh.userData.groundRing;
+    const disc = o.mesh.userData.groundDisc;
+    if (o.chalkPending) {
+      o.chalkT += simDt;
+      const k = Math.min(1, o.chalkT / o.chalkDur);
+      const targetZ = G.distance - o.trackPos;
+      const x = THREE.MathUtils.lerp(o.chalkStartX, o.wx, k);
+      const y = THREE.MathUtils.lerp(2.5, 0, k) + Math.sin(Math.PI * k) * 3.2;
+      const z = THREE.MathUtils.lerp(4.2, targetZ, k);
+      o.mesh.position.set(x, y, z);
+      o.mesh.rotation.z = (1 - k) * k * 12;
+      if (ring) {
+        ring.position.y = 0.07 - y;
+        ring.material.opacity = 0.35 + 0.45 * Math.abs(Math.sin(G.t * 14));
+      }
+      if (disc) disc.position.y = 0.055 - y;
+      if (k >= 1) {
+        o.chalkPending = false;
+        o.mesh.rotation.set(0, 0, 0);
+        o.mesh.position.set(o.wx, 0, targetZ);
+        if (ring) { ring.position.y = 0.07; ring.material.opacity = 0.82; }
+        if (disc) disc.position.y = 0.055;
+        burst(o.wx, 0.3, targetZ, 0xffffff, 10, 5, 2, 0.2, 0.4, 10);
+        landingRings.spawn(o.wx, 0, targetZ, 0xffffff, 1.5, 0.25);
+        AudioSys.noise(0.1, 0.09, 950);
+        haptic(10);
+      }
+    } else if (ring) {
+      const distAhead = o.trackPos - G.distance; // 正数表示在玩家前方
+      const onScreen = distAhead > -4 && distAhead < 62;
+      ring.material.opacity = onScreen ? 0.65 + 0.25 * Math.sin(G.t * 10) : 0;
+      if (disc) disc.visible = onScreen;
+      if (!onScreen) ring.visible = false;
+    }
+  }
+}
+function applySkinPerks() {
+  const skins = shopSkins();
+  if (skins.glasses) {
+    G.magnet = Math.max(G.magnet || 0, 4.5);
+    G.magnetMax = Math.max(G.magnetMax || 8, 8);
+    setTimeout(() => { if (G.state === 'play') popup('🕶️ 墨镜加持：开局磁吸！', '#8fe8ff'); }, 900);
+  }
+  if (skins.crown) {
+    setTimeout(() => { if (G.state === 'play') popup('👑 皇冠加持：连击上限 ×5！', '#ffe066'); }, 1850);
+  }
+}
+function tryPassSave() {
+  if (!shopSkins().pass || G.passUsed) return false;
+  G.passUsed = true;
+  G.invuln = 2.8; // 金牌保护期（独立计时，不触发老师追捕！）
+  G.grace = 0;
+  G.chaseActive = false;
+  G.chaseFromStumble = false;
+  G.chalkTeacherT = 0;
+  G.jumpBuffer = 0;
+  G.chromaPulse = 1; G.shieldImpact = 1; G.shake = 0.28;
+  for (const o of G.objects.slice()) {
+    if (o.kind === 'obs' && !o.resolved && !TRUCK_TYPES[o.type] && Math.abs(o.trackPos - G.distance) < 8 && Math.abs(o.wx - G.px) < 2.4) {
+      throwObstacle(o);
+    }
+  }
+  burst(G.px, G.py + 1, 0, 0xffe478, 36, 11, 1, 0.4, 0.8, 4);
+  landingRings.spawn(G.px, G.py, 0, 0xffe478, 4.2, 0.5);
+  popup('📘 免交金牌！作业免谈！', '#ffe066');
+  AudioSys.say('遥遥领先!', 1.5);
+  AudioSys.achievement('secret', { withVoice: false });
+  haptic([30, 40, 30]);
+  return true;
+}
+
 /* ---------- 玩家动作 ---------- */
 function moveLane(dir) {
   const next = Math.max(0, Math.min(2, G.lane + dir));
@@ -1497,7 +1820,18 @@ function moveLane(dir) {
   achRecord('laneMove');
 }
 function doJump() {
-  if (G.sprint > 0 || !G.grounded) return;
+  if (G.sprint > 0) return;
+  if (!G.grounded) {
+    if (G.coyote > 0 && !G.jumping) {
+      G.coyote = 0; // 土狼时间起跳
+    } else {
+      // 跳跃缓冲：滞空时提前按跳，落地瞬间自动起跳（最长保留 0.12s）
+      G.jumpBuffer = JUMP_BUFFER_TIME;
+      return;
+    }
+  }
+  G.jumpBuffer = 0;
+  G.coyote = 0;
   if (G.sliding > 0) G.sliding = 0; // 跳跃可取消奶蛋出击
   G.vy = JUMP_V; G.airTime = 0; G.jumpFrom = G.py;
   G.grounded = false; G.jumping = true;
@@ -1506,6 +1840,7 @@ function doJump() {
 }
 function doSlide() {
   if (G.sprint > 0 || G.sliding > 0 || G.pendingSlide) return;
+  G.jumpBuffer = 0; // 主动滑铲取消待起跳的缓冲
   const airSlam = !G.grounded;
   if (G.grounded) G.sliding = SLIDE_DURATION;
   else { G.vy = -24; G.pendingSlide = true; }
@@ -1521,6 +1856,11 @@ function bodyMotion(name, duration) {
 }
 
 function crash() {
+  if (G.state !== 'play') return;
+  if (tryPassSave()) { breakCombo(); return; }
+  breakCombo();
+  G.jumpBuffer = 0;
+  activeTouch = null;
   G.state = 'dying';
   G.chaseFromStumble = false;
   G.deadTimer = CAPTURE_TOTAL;
@@ -1582,6 +1922,7 @@ function showGameOver() {
   AudioSys.setBgmTempo(1);
   hideCutsceneOverlay();
   setCoach('');
+  stage.dataset.comboMult = '1';
   const isRecord = DEBUG_START_DIST === 0 && G.score > G.best;
   if (isRecord) { G.best = G.score; safeStoreSet('naiwa-best-distance', String(G.best)); }
   if (!G.runSettled) {
@@ -1597,9 +1938,33 @@ function showGameOver() {
   document.querySelector('#gameover .over-title').textContent = pick(OVER_TITLES);
   document.getElementById('verdict').textContent = pick(VERDICTS[tier]);
   const foot = document.getElementById('over-foot');
-  if (foot) foot.textContent = pick(OVER_FEET);
+  if (foot) foot.textContent = '';
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt('final-combo', G.maxCombo || 0);
+  setTxt('final-nearmiss', G.nearMissCount || 0);
+  setTxt('final-elbows', G.elbowCount || 0);
+  const restartBtn = document.getElementById('btn-restart');
+  if (restartBtn) restartBtn.textContent = challengeState.active ? '重跑此路线' : '再来一局';
+  const chRes = document.getElementById('challenge-result');
+  if (chRes) {
+    chRes.classList.toggle('hidden', !challengeState.active);
+    chRes.classList.remove('win', 'lose');
+    if (challengeState.active) {
+      if (challengeState.target > 0) {
+        const diff = G.score - challengeState.target;
+        chRes.textContent = diff >= 0
+          ? `🏆 挑战成功！超越好友纪录 +${diff} 米！`
+          : `💪 挑战惜败！还差 ${-diff} 米，再冲一把！`;
+        chRes.classList.add(diff >= 0 ? 'win' : 'lose');
+      } else {
+        chRes.textContent = `🏁 种子 #${G.seed} 路线已跑完！点「发路线挑战」喊好友来 PK`;
+      }
+    }
+  }
   document.getElementById('gameover').classList.remove('hidden');
   document.getElementById('hud').classList.add('hidden');
+  document.getElementById('pause').classList.add('hidden');
+  home.classList.add('hidden');
   document.getElementById('btn-restart').focus({ preventScroll: true });
   if (isRecord) AudioSys.say('遥遥领先!', 0);
 }
@@ -1607,6 +1972,7 @@ function collectCoin(o, at, fromMagnet = false) {
   const prev = G.coins;
   const gain = (G.doubleMilk ? 2 : 1) * (G.distance >= OVERDRIVE_START ? 2 : 1);
   o.resolved = true; G.coins += gain;
+  addCombo(1);
   AudioSys.coin();
   const p = at || { x: o.wx, y: (o.baseY || 0) + 0.6, z: -(o.trackPos - G.distance) };
   burst(p.x, p.y, p.z, 0xfffdf2, 5, 5.2, 2, 0.22, 0.48, 16);
@@ -1618,6 +1984,7 @@ function collectPowder(o, at, fromMagnet = false) {
   const prev = G.coins;
   const gain = (G.doubleMilk ? 10 : 5) * (G.distance >= OVERDRIVE_START ? 2 : 1);
   o.resolved = true; G.coins += gain;
+  addCombo(2);
   AudioSys.coin();
   AudioSys.chime(2093, 0.14, 0.14, 0.08);
   const p = at || { x: o.wx, y: (o.baseY || JETPACK_ALTITUDE) + 0.75, z: -(o.trackPos - G.distance) };
@@ -1650,7 +2017,7 @@ function triggerRocketFlight(fromLoadout = false) {
   const cruiseSpeed = runningSpeed(G.distance) * JETPACK_SPEED_MULT;
   G.nextPowderPos = Math.max(G.nextPowderPos, G.distance + 18);
   G.jetFlightEnd = G.distance + cruiseSpeed * (dur - 0.85);
-  G.nextRocketAllowed = Math.max(G.nextRocketAllowed, G.jetFlightEnd + rand(280, 420));
+  G.nextRocketAllowed = Math.max(G.nextRocketAllowed, G.jetFlightEnd + sRand(280, 420));
   G.powderLane = G.lane;
   G.powderStreak = 0;
   G.fovPunch = Math.max(G.fovPunch, 3.8);
@@ -1670,6 +2037,8 @@ function triggerRocketFlight(fromLoadout = false) {
 
 function applyPower(o) {
   o.resolved = true; AudioSys.power();
+  addCombo(1);
+  haptic(10);
   const ringCol = o.type === 'shield' ? 0xffe478 : o.type === 'sprint' ? 0xff9244 : 0x69e2ff;
   landingRings.spawn(o.wx, o.baseY || 0, 0, ringCol, 2.2, 0.35);
   burst(o.wx, 0.85, 0, ringCol, 12, 7.8, 1, 0.34, 0.58, 9);
@@ -1688,8 +2057,15 @@ function applyPower(o) {
   }
 }
 function hitObstacle(o) {
+  if (G.invuln > 0) {
+    if (!TRUCK_TYPES[o.type]) throwObstacle(o);
+    return;
+  }
   // 小障碍碎掉，货车仍然留在赛道上。
   if (!TRUCK_TYPES[o.type]) { o.resolved = true; o.destroyed = true; }
+  breakCombo();
+  G.jumpBuffer = 0;
+  haptic([22, 30, 25]);
   G.lastHitType = o.type;
   if (G.grace > 0) { crash(); return; }
   const over = G.distance >= OVERDRIVE_START;
@@ -1705,7 +2081,7 @@ function hitObstacle(o) {
 }
 function checkCollisions() {
   for (const o of G.objects) {
-    if (o.resolved || TRUCK_TYPES[o.type]) continue;
+    if (o.resolved || TRUCK_TYPES[o.type] || o.chalkPending) continue;
     const isCollectible = o.kind === 'coin' || o.kind === 'powder';
     if (isCollectible && o.pull) continue;
     const z = o.trackPos - G.distance;
@@ -1795,6 +2171,8 @@ function landPlayer() {
     if (truck) {
       if (truck !== G.lastRoofTruck) {
         G.lastRoofTruck = truck;
+        addCombo(3);
+        G.bonusScore += G.comboMult * 2;
         achRecord('roofLand', { truck });
       }
     } else if (G.lastRoofTruck !== null) {
@@ -1815,6 +2193,11 @@ function landPlayer() {
   if (G.pendingSlide) {
     G.pendingSlide = false;
     G.sliding = SLIDE_DURATION;
+  }
+  G.coyote = COYOTE_TIME;
+  if (G.jumpBuffer > 0 && G.state === 'play' && G.sprint <= 0) {
+    G.jumpBuffer = 0;
+    doJump();
   }
 }
 
@@ -1964,6 +2347,14 @@ function update(dt) {
     G.hitStop = Math.max(0, G.hitStop - dt);
     simDt = dt * 0.18;
   }
+  // 擦身而过的极短暂微慢镜（0.09s 子弹时间）
+  if (G.nearMissSlow > 0) {
+    G.nearMissSlow = Math.max(0, G.nearMissSlow - dt);
+    simDt *= 0.42;
+  }
+  if (G.nearMissCooldown > 0) G.nearMissCooldown = Math.max(0, G.nearMissCooldown - dt);
+  G.jumpBuffer = Math.max(0, G.jumpBuffer - simDt);
+  G.coyote = G.grounded ? COYOTE_TIME : Math.max(0, G.coyote - simDt);
   G.phase += simDt * G.speed * 1.15;
   G.speed = runningSpeed(G.distance);
   const eff = G.speed * (G.sprint > 0 ? JETPACK_SPEED_MULT : 1);
@@ -2016,6 +2407,11 @@ function update(dt) {
   }
   if (G.magnet > 0) G.magnet -= simDt;
   if (G.grace > 0) G.grace = Math.max(0, G.grace - simDt);
+  if (G.invuln > 0) G.invuln = Math.max(0, G.invuln - simDt);
+  if (G.combo > 0) {
+    G.comboTimer -= simDt;
+    if (G.comboTimer <= 0) breakCombo();
+  }
   if (shopSkins().pass) {
     G.passSparkT = (G.passSparkT || 0) - simDt;
     if (G.passSparkT <= 0) {
@@ -2028,6 +2424,7 @@ function update(dt) {
     }
   }
   advancePlayer(simDt, eff);
+  if (G.state === 'play') checkNearMisses();
   G.score = Math.floor(G.distance) + (G.bonusScore || 0);
   if (G.state === 'play' && !G.overdriveTriggered && G.distance >= OVERDRIVE_START) {
     G.overdriveTriggered = true;
@@ -2040,6 +2437,33 @@ function update(dt) {
     AudioSys.setBgmTempo(1.18);
     AudioSys.say('豆包老师来了!', 0);
     popup('🔥 3000米！狂暴模式！奶瓶 ×2！', '#ff6b4a');
+  }
+  // 奶瓶雨奖励关入场彩带与欢呼
+  if (G.state === 'play' && inBonusBand(G.distance)) {
+    const bBase = bonusBandBase(G.distance);
+    if (G.bonusBandSpawned === bBase && G.bandHintUntil <= 0) {
+      G.bandHintUntil = G.t + 4.5;
+      popup('🍼 奶瓶雨狂欢！放开了吃！', '#ffe066');
+      AudioSys.achievement('rare', { withVoice: false });
+      G.fovPunch = Math.max(G.fovPunch, 2.4);
+      G.speedPulse = Math.max(G.speedPulse, 0.55);
+      burst(G.px, G.py + 1.5, -2, 0xffdf59, 22, 8, 1, 0.3, 0.7, 6);
+    }
+  } else if (G.state === 'play' && !inBonusBand(G.distance) && G.bandHintUntil > 0 && G.t > G.bandHintUntil) {
+    G.bandHintUntil = 0;
+  }
+  // 3000m 狂暴期豆包老师掷粉笔干扰（只在非追捕/非火箭/非奖励关时出手，安全可解）
+  if (G.state === 'play' && G.distance >= OVERDRIVE_START) {
+    if (!inBonusBand(G.distance) && G.sprint <= 0 && !G.chaseActive && G.grace <= 0 && G.invuln <= 0) {
+      if (G.distance >= G.nextChalkPos) {
+        let flying = 0;
+        for (const o of G.objects) if (o.chalkPending) flying++;
+        if (flying === 0) spawnChalkThrow();
+        else G.nextChalkPos = G.distance + 24;
+      }
+    } else {
+      G.nextChalkPos = Math.max(G.nextChalkPos, G.distance + 26);
+    }
   }
   if (G.state === 'play' && G.score !== G.lastAchScore) {
     G.lastAchScore = G.score;
@@ -2063,6 +2487,7 @@ function update(dt) {
   }
   if (G.state === 'play') updateCoach();
   updateWorldMeshes(simDt);
+  updateChalkFlights(simDt);
   updatePlayerMesh(simDt);
   updateEffects(dt);
   updateHUD();
@@ -2289,7 +2714,7 @@ function updatePlayerMesh(dt) {
       0.85 + Math.abs(Math.sin(G.t * 24 + i)) * 0.35
     ));
   }
-  const shielded = G.shield > 0;
+  const shielded = G.shield > 0 || G.invuln > 0;
   if (shielded && !ud.shieldDome) {
     const dome = Models.shieldDome();
     player.add(dome.root);
@@ -2484,7 +2909,11 @@ function setCoach(text) {
   coach.classList.toggle('hidden', !text);
 }
 function updateCoach() {
-  if (G.overdriveHintUntil > G.t) {
+  if (inBonusBand(G.distance)) {
+    setCoach(G.magnet > 0 ? '🍼 奶瓶雨狂欢中！磁吸已开，放心一路狂吸！' : '🍼 奶瓶雨奖励关！左右连吃，一个都别漏！');
+  } else if (G.chalkHintUntil > G.t) {
+    setCoach(handheld ? '⚠️ 老师扔粉笔了！上滑跳过粉笔堆，或左右躲开红圈' : '⚠️ 老师扔粉笔了！↑ 跳过粉笔堆，或 ← → 躲开红圈');
+  } else if (G.overdriveHintUntil > G.t) {
     setCoach('🔥 3000米狂暴模式：极速飙升 · 三道连障 · 来车预警 · 奶瓶收益 ×2！');
   } else if (G.sprint > 0) {
     const gain = (G.doubleMilk ? 10 : 5) * (G.distance >= OVERDRIVE_START ? 2 : 1);
@@ -2503,6 +2932,13 @@ const elOverdriveBadge = document.getElementById('overdrive-badge');
 let puKey = '';
 const puEls = Object.create(null);
 let shownScore = 0, shownCoins = 0, shownOverdrive = false;
+let shownComboVis = null, shownComboCount = -1, shownComboMult = -1, shownChallengeTxt = '';
+const elComboBadge = document.getElementById('combo-badge');
+const elComboMult = document.getElementById('combo-mult');
+const elComboCount = document.getElementById('combo-count');
+const elComboFill = document.getElementById('combo-fill');
+const elChallengeHud = document.getElementById('challenge-hud');
+const elChallengeText = document.getElementById('challenge-text');
 const PU_META = {
   shield: { icon: '🛡️', name: '相信光盾', color: '#ffe066', dur: 1 },
   sprint: { icon: '🚀', name: '奥利给', color: '#ff7a3c', dur: SPRINT_DURATION },
@@ -2512,6 +2948,39 @@ const PU_META = {
 function updateHUD() {
   if (G.score !== shownScore) elScore.textContent = shownScore = G.score;
   if (G.coins !== shownCoins) elCoins.textContent = shownCoins = G.coins;
+  // 连击 HUD
+  const comboVis = G.combo >= 2 && G.state === 'play';
+  if (elComboBadge) {
+    if (comboVis !== shownComboVis) {
+      shownComboVis = comboVis;
+      elComboBadge.classList.toggle('hidden', !comboVis);
+    }
+    if (comboVis) {
+      if (G.combo !== shownComboCount) { shownComboCount = G.combo; elComboCount.textContent = `${G.combo} 连击`; }
+      if (G.comboMult !== shownComboMult) {
+        shownComboMult = G.comboMult;
+        elComboMult.textContent = `×${G.comboMult}`;
+        elComboBadge.dataset.mult = String(G.comboMult);
+      }
+      if (elComboFill) elComboFill.style.width = `${Math.max(0, Math.min(100, (G.comboTimer / COMBO_WINDOW) * 100)).toFixed(0)}%`;
+      stage.dataset.comboMult = String(G.comboMult);
+    } else if (stage.dataset.comboMult !== '1') {
+      stage.dataset.comboMult = '1';
+    }
+  }
+  // 同种子挑战实时比分差
+  if (elChallengeHud && elChallengeText) {
+    const vis = challengeState.active && G.state === 'play';
+    elChallengeHud.classList.toggle('hidden', !vis);
+    if (vis) {
+      const diff = G.score - (challengeState.target || 0);
+      const txt = `🏁 #${G.seed}` + (challengeState.target > 0
+        ? (diff >= 0 ? ` · 领先好友 +${diff}米` : ` · 距目标差${-diff}米`)
+        : ' · 挑战路线');
+      if (txt !== shownChallengeTxt) { shownChallengeTxt = txt; elChallengeText.textContent = txt; }
+      elChallengeHud.classList.toggle('is-leading', challengeState.target > 0 && diff >= 0);
+    }
+  }
   const over = Boolean(G.overdriveTriggered);
   if (elOverdriveBadge && over !== shownOverdrive) {
     shownOverdrive = over;
@@ -2610,6 +3079,19 @@ function resetGame(keepScenery = false) {
   G.skyCloudBlend = 0;
   skyCloudCorridor.update(0, 0);
   syncPlayerCosmetics();
+  const runSeed = (challengeState.active && challengeState.seed !== null)
+    ? (challengeState.seed >>> 0)
+    : (((Math.random() * 0xffffffff) >>> 0) || 1);
+  Object.assign(G, {
+    seed: runSeed, rngState: runSeed,
+    jumpBuffer: 0, coyote: COYOTE_TIME, nearMissSlow: 0, nearMissCooldown: 0,
+    combo: 0, comboTimer: 0, comboMult: 1, maxCombo: 0, maxComboMult: 1,
+    nearMissCount: 0, elbowCount: 0, invuln: 0, chalkTeacherT: 0, passUsed: false, passGlowUntil: 0,
+    chalkShots: [], chalkHintUntil: 0, bonusBandSpawned: -1, bandHintUntil: 0,
+    nextChalkPos: Math.max(OVERDRIVE_START + 85, startDist + 85),
+  });
+  activeTouch = null;
+  stage.dataset.comboMult = '1';
 }
 function applyRunLoadout() {
   if (typeof ShopSys === 'undefined' || typeof ShopSys.consumeRunLoadout !== 'function') return;
@@ -2644,17 +3126,20 @@ function startGame() {
     return;
   }
   startRequested = false;
-  if (G.state === 'menu') { startIntro(); return; }
+  if (G.state === 'menu' && !challengeState.active) { startIntro(); return; }
+  enterPlayDirect(G.state === 'menu');
+}
+function enterPlayDirect(fromHome) {
   AudioSys.init(); AudioSys.click(); AudioSys.duckBGM(false);
   bootBackdrop.hidden = true;
   attachActorsTo(scene);
-  const fromHome = G.state === 'menu';
   resetGame(fromHome);
   G.state = 'play';
-  achRecord('runStart', { distance: 0 });
+  achRecord('runStart', { distance: G.distance });
   chaser.position.set(0, 0, 8);
   startChase(false);
   applyRunLoadout();
+  applySkinPerks();
   if (fromHome) {
     home.classList.add('leaving');
     setTimeout(() => { if (G.state !== 'menu') home.classList.add('hidden'); }, 220);
@@ -2841,6 +3326,7 @@ function finishIntro(skipped) {
   startChase(false);
   G.chaseTime = 1.2; // 豆包老师已完成进场，直接贴身追赶
   applyRunLoadout();
+  applySkinPerks();
   introEl.classList.add('bars-out');
   introLine.classList.remove('on');
   setTimeout(() => { if (G.state !== 'intro') introEl.classList.add('hidden'); }, skipped ? 340 : 560);
@@ -2900,19 +3386,24 @@ introSkip.addEventListener('click', () => {
 });
 
 function togglePause(auto = false) {
+  activeTouch = null;
   if (G.state === 'play') {
+    if (posterModalOpen) closePosterModal();
     G.state = 'pause';
     if (!auto) achRecord('pause');
     randomizePause();
     setCoach('');
     document.getElementById('pause').classList.remove('hidden');
     document.getElementById('btn-resume').focus({ preventScroll: true });
+    AudioSys.stopVoice();
     AudioSys.duckBGM(true);
   } else if (G.state === 'pause') {
     if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen()) AchievementSys.closeModal();
+    if (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen()) ShopSys.closeModal();
     G.state = 'play';
     document.getElementById('pause').classList.add('hidden');
     updateCoach();
+    AudioSys.resume();
     AudioSys.duckBGM(false);
   }
 }
@@ -2920,11 +3411,14 @@ function toggleMute() {
   AudioSys.toggleMute();
 }
 function randomizeMenu() {
-  document.getElementById('menu-tip').textContent = pick(MENU_TIPS);
+  const tip = document.getElementById('menu-tip');
+  if (tip) tip.textContent = '';
 }
 function randomizePause() {
-  document.getElementById('pause-title').textContent = pick(PAUSE_TITLES);
-  document.getElementById('pause-quip').textContent = pick(PAUSE_QUIPS);
+  const title = document.getElementById('pause-title');
+  if (title) title.textContent = pick(PAUSE_TITLES);
+  const quip = document.getElementById('pause-quip');
+  if (quip) quip.textContent = '';
 }
 function showMenu() {
   achRecord('runAbort');
@@ -2946,6 +3440,8 @@ function showMenu() {
   document.getElementById('pause').classList.add('hidden');
   document.getElementById('hud').classList.add('hidden');
   document.getElementById('best-menu').textContent = G.best;
+  if (typeof closePosterModal === 'function') closePosterModal();
+  syncChallengeMenuTag();
   randomizeMenu();
   startButton.focus({ preventScroll: true });
 }
@@ -2956,7 +3452,11 @@ function pauseToMenu() {
 /* ---------- 输入 ---------- */
 window.addEventListener('keydown', e => {
   const k = e.key;
-  if (k === 'm' || k === 'M') { toggleMute(); return; }
+  if (k === 'm' || k === 'M') { if (!e.repeat) toggleMute(); return; }
+  if (posterModalOpen) {
+    if (k === 'Escape' && !e.repeat) { e.preventDefault(); closePosterModal(); }
+    return;
+  }
   if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen()) {
     if (k === 'Escape' && !e.repeat) { e.preventDefault(); AchievementSys.handleEscape(); }
     return;
@@ -2989,24 +3489,60 @@ window.addEventListener('keydown', e => {
   else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') doJump();
   else if (k === 'ArrowDown' || k === 's' || k === 'S') doSlide();
 });
-let touchStart = null, touchSwiped = false;
 const cv = renderer.domElement;
-cv.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; touchStart = { x: t.clientX, y: t.clientY, time: performance.now() }; touchSwiped = false; }, { passive: false });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (activeTouch) return; // 忽略第二根手指，避免换手时锚点乱跳
+  const t = e.changedTouches[0];
+  if (!t) return;
+  activeTouch = { id: t.identifier, ax: t.clientX, ay: t.clientY, time: performance.now(), swiped: false };
+}, { passive: false });
 cv.addEventListener('touchmove', e => {
   e.preventDefault();
-  if (!touchStart || touchSwiped || G.state !== 'play') return;
-  const t = e.changedTouches[0];
-  const dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
-  if (Math.abs(dx) < 28 && Math.abs(dy) < 28) return;
-  touchSwiped = true;
-  if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
-  else if (dy < 0) doJump(); else doSlide();
+  if (!activeTouch) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier !== activeTouch.id) continue;
+    const dx = t.clientX - activeTouch.ax, dy = t.clientY - activeTouch.ay;
+    const th = Math.max(22, Math.min(36, (window.innerWidth || 390) * 0.06));
+    if (Math.abs(dx) < th && Math.abs(dy) < th) continue;
+    if (G.state !== 'play') continue;
+    if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
+    else if (dy < 0) doJump(); else doSlide();
+    activeTouch.swiped = true;
+    // 锚点跟随到当前点：不抬手就能连续左右横跳、上跳后立刻下滑急坠
+    activeTouch.ax = t.clientX;
+    activeTouch.ay = t.clientY;
+  }
 }, { passive: false });
-cv.addEventListener('touchend', e => { e.preventDefault(); if (!touchStart) return; const dt = performance.now() - touchStart.time; if (!touchSwiped && dt < 250 && G.state === 'play') doJump(); touchStart = null; }, { passive: false });
-cv.addEventListener('touchcancel', () => { touchStart = null; touchSwiped = false; });
-window.addEventListener('blur', () => { if (G.state === 'play') togglePause(true); });
+cv.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (!activeTouch) return;
+  let ended = false;
+  for (const t of e.changedTouches) if (t.identifier === activeTouch.id) ended = true;
+  if (!ended) return;
+  const dur = performance.now() - activeTouch.time;
+  const tapped = !activeTouch.swiped && dur < 260;
+  activeTouch = null;
+  if (tapped && G.state === 'play') doJump();
+}, { passive: false });
+cv.addEventListener('touchcancel', e => {
+  e.preventDefault();
+  if (!activeTouch) return;
+  for (const t of e.changedTouches) if (t.identifier === activeTouch.id) activeTouch = null;
+}, { passive: false });
+window.addEventListener('blur', () => {
+  if (G.state === 'play') togglePause(true);
+  else AudioSys.duckBGM(true);
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && G.state === 'play') togglePause(true);
+  if (document.hidden) {
+    if (G.state === 'play') togglePause(true);
+    AudioSys.suspend();
+  } else if (G.state !== 'pause') {
+    AudioSys.resume();
+    AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
+  }
 });
 document.getElementById('btn-start').addEventListener('click', startGame);
 document.getElementById('btn-restart').addEventListener('click', startGame);
@@ -3017,11 +3553,299 @@ document.getElementById('btn-pause').addEventListener('click', () => togglePause
 document.getElementById('best-menu').textContent = G.best;
 randomizeMenu();
 
+/* ---------- 同种子挑战分享 & 战绩海报 ---------- */
+let posterModalOpen = false;
+let posterDataUrl = '', posterBlob = null, posterImgCache = null, lastPosterScoreKey = '';
+const appNoticeEl = (() => {
+  let el = document.getElementById('app-notice');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'app-notice';
+    el.className = 'app-notice hidden';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  return el;
+})();
+let appNoticeTimer = null;
+function toastNotice(text, duration = 2600) {
+  appNoticeEl.textContent = text;
+  appNoticeEl.classList.remove('hidden', 'show');
+  void appNoticeEl.offsetWidth;
+  appNoticeEl.classList.add('show');
+  if (appNoticeTimer) clearTimeout(appNoticeTimer);
+  appNoticeTimer = setTimeout(() => {
+    appNoticeEl.classList.remove('show');
+    appNoticeEl.classList.add('hidden');
+  }, duration);
+}
+function baseGameUrl() {
+  const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost' || location.hostname === '0.0.0.0';
+  if ((location.protocol === 'http:' || location.protocol === 'https:') && !isLocal) {
+    return `${location.origin}${location.pathname}`;
+  }
+  return 'https://chhhhhhhhhhhhhhh.github.io/naiwa-run/';
+}
+function buildChallengeUrl(seed, target) {
+  return `${baseGameUrl()}?seed=${seed >>> 0}${target > 0 ? `&target=${target}` : ''}`;
+}
+function syncChallengeMenuTag() {
+  const tag = document.getElementById('challenge-menu-tag');
+  if (!tag) return;
+  tag.classList.toggle('hidden', !challengeState.active);
+  if (challengeState.active) {
+    tag.textContent = `🏁 路线挑战 #${challengeState.seed}` +
+      (challengeState.target > 0 ? ` · 目标 ${challengeState.target} 米` : '') +
+      '（点此退出挑战）';
+  }
+}
+syncChallengeMenuTag();
+document.getElementById('challenge-menu-tag')?.addEventListener('click', () => {
+  challengeState.active = false;
+  challengeState.seed = null;
+  challengeState.target = 0;
+  syncChallengeMenuTag();
+  AudioSys.click();
+  toastNotice('已退出路线挑战，恢复普通随机赛道');
+});
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) { return false; }
+}
+function getTeacherRoast(score) {
+  if (score < 150) return '刚放学就被我逮住？作业翻倍！';
+  if (score < 400) return '跑得还行，但作业还得补！';
+  if (score < 900) return '有点东西，明天作业再加一页。';
+  if (score < 1600) return '好家伙，体测怎么不见你这么猛？';
+  return '行吧……这速度我是真追不上了。';
+}
+function buildShareText() {
+  return `我在《奶娃快跑》跑了 ${G.score} 米（最高连击 ${G.maxCombo || 0}）！豆包老师点评：「${getTeacherRoast(G.score)}」`;
+}
+function loadPosterArt() {
+  if (posterImgCache && posterImgCache.complete && posterImgCache.naturalWidth) return Promise.resolve(posterImgCache);
+  return new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => { posterImgCache = img; resolve(img); };
+    img.onerror = () => resolve(null);
+    img.src = 'assets/home-poster.webp';
+  });
+}
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+async function renderPoster() {
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch (e) {}
+  }
+  const art = await loadPosterArt();
+  const W = 720, H = 1080;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const fontFamily = '"ZCOOL KuaiLe", "PingFang SC", "Microsoft YaHei", sans-serif';
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#174740'); bg.addColorStop(0.55, '#102f2d'); bg.addColorStop(1, '#0a2022');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, 560, 20, W / 2, 560, 420);
+  glow.addColorStop(0, 'rgba(255, 213, 79, .22)'); glow.addColorStop(1, 'rgba(255, 213, 79, 0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 120, W, 800);
+
+  // 彩纸装饰
+  const confCols = ['#ffcf3f', '#ff7bac', '#5ec8f2', '#8ef0c6'];
+  for (let i = 0; i < 36; i++) {
+    ctx.fillStyle = confCols[i % confCols.length] + '44';
+    ctx.save();
+    ctx.translate((i * 97 + 40) % W, (i * 151 + 60) % H);
+    ctx.rotate(i * 0.7);
+    ctx.fillRect(-5, -3, 10, 6);
+    ctx.restore();
+  }
+  roundRectPath(ctx, 24, 24, W - 48, H - 48, 34);
+  ctx.lineWidth = 4; ctx.strokeStyle = '#ffd97888'; ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffe082';
+  ctx.font = `bold 56px ${fontFamily}`;
+  ctx.fillText('🍼 奶娃快跑', W / 2, 108);
+  ctx.fillStyle = '#cfe6dc';
+  ctx.font = `24px ${fontFamily}`;
+  ctx.fillText('逃离豆包老师 · 热梗跑酷成绩单', W / 2, 150);
+
+  // 官方主视觉插画卡片
+  const ax = 60, ay = 180, aw = W - 120, ah = 300;
+  ctx.save();
+  roundRectPath(ctx, ax, ay, aw, ah, 24);
+  ctx.clip();
+  if (art) {
+    const scale = Math.max(aw / art.naturalWidth, ah / art.naturalHeight);
+    const dw = art.naturalWidth * scale, dh = art.naturalHeight * scale;
+    ctx.drawImage(art, ax + (aw - dw) / 2, ay + (ah - dh) / 2, dw, dh);
+  } else {
+    ctx.fillStyle = '#1d5a50'; ctx.fillRect(ax, ay, aw, ah);
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#d7ebe1';
+  ctx.font = `26px ${fontFamily}`;
+  ctx.fillText('本局得分', W / 2, 556);
+  ctx.save();
+  ctx.font = `bold 112px ${fontFamily}`;
+  ctx.lineWidth = 10; ctx.strokeStyle = '#2b1d12';
+  ctx.strokeText(`${G.score} 米`, W / 2, 678);
+  ctx.fillStyle = '#ffcf3f';
+  ctx.fillText(`${G.score} 米`, W / 2, 678);
+  ctx.restore();
+
+  ctx.fillStyle = '#ff9fc2';
+  ctx.font = `28px ${fontFamily}`;
+  ctx.fillText(`「${document.getElementById('verdict')?.textContent || getTeacherRoast(G.score)}」`, W / 2, 732);
+
+  const stats = [
+    `🍼 本局奶瓶 ${G.coins}`,
+    `🔥 最高连击 ${G.maxCombo || 0}`,
+    `🏆 最佳 ${G.best}米`,
+  ];
+  const sw = 196, sh = 62, gap = 14;
+  const startX = (W - (sw * 3 + gap * 2)) / 2;
+  for (let i = 0; i < 3; i++) {
+    const sx = startX + i * (sw + gap);
+    roundRectPath(ctx, sx, 774, sw, sh, 14);
+    ctx.fillStyle = 'rgba(255, 246, 227, .1)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255, 217, 120, .35)'; ctx.stroke();
+    ctx.fillStyle = '#fff3d6';
+    ctx.font = `20px ${fontFamily}`;
+    ctx.fillText(stats[i], sx + sw / 2, 813);
+  }
+
+  // 老师评语气泡
+  roundRectPath(ctx, 56, 870, W - 112, 92, 20);
+  ctx.fillStyle = 'rgba(255, 240, 200, .12)'; ctx.fill();
+  ctx.fillStyle = '#ffe8b3';
+  ctx.font = `23px ${fontFamily}`;
+  ctx.fillText(`豆包老师：「${getTeacherRoast(G.score)}」`, W / 2, 926);
+
+  ctx.fillStyle = '#8ef0c6';
+  ctx.font = `bold 23px ${fontFamily}`;
+  ctx.fillText('⚔️ 不服来战！扫/点下方链接挑战我的同一条赛道', W / 2, 1006);
+  ctx.fillStyle = '#d7ebe1';
+  ctx.font = `18px sans-serif`;
+  ctx.fillText(`${baseGameUrl()}?seed=${G.seed}&target=${G.score}`, W / 2, 1038, W - 110);
+
+  posterDataUrl = canvas.toDataURL('image/png');
+  posterBlob = null;
+  try {
+    posterBlob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  } catch (e) {}
+  lastPosterScoreKey = `${G.score}:${G.coins}:${G.seed}:${G.maxCombo}`;
+  return posterDataUrl;
+}
+function openPosterModal() {
+  const modal = document.getElementById('poster-modal');
+  const imgEl = document.getElementById('poster-img');
+  if (!modal || !imgEl) return;
+  posterModalOpen = true;
+  modal.classList.remove('hidden');
+  imgEl.style.opacity = '0.35';
+  const key = `${G.score}:${G.coins}:${G.seed}:${G.maxCombo}`;
+  const ready = lastPosterScoreKey === key && posterDataUrl
+    ? Promise.resolve(posterDataUrl)
+    : renderPoster();
+  ready.then(url => {
+    if (!posterModalOpen) return;
+    imgEl.src = url;
+    imgEl.style.opacity = '1';
+  });
+  const nativeBtn = document.getElementById('btn-poster-native');
+  if (nativeBtn) nativeBtn.classList.toggle('hidden', typeof navigator.share !== 'function');
+  document.getElementById('btn-poster-close')?.focus({ preventScroll: true });
+  AudioSys.click();
+}
+function closePosterModal() {
+  if (!posterModalOpen) return;
+  posterModalOpen = false;
+  document.getElementById('poster-modal')?.classList.add('hidden');
+}
+document.getElementById('btn-share-poster')?.addEventListener('click', openPosterModal);
+document.getElementById('btn-poster-close')?.addEventListener('click', closePosterModal);
+document.getElementById('poster-modal')?.addEventListener('click', e => {
+  if (e.target === e.currentTarget) closePosterModal();
+});
+document.getElementById('btn-poster-download')?.addEventListener('click', () => {
+  if (!posterDataUrl) return;
+  const a = document.createElement('a');
+  a.href = posterDataUrl;
+  a.download = `奶娃快跑战绩-${G.score}米.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toastNotice('已开始保存海报，可在相册或下载中查看');
+  AudioSys.click();
+});
+document.getElementById('btn-poster-copy')?.addEventListener('click', async () => {
+  const text = `${buildShareText()}\n不服来战，同一条赛道PK我：${buildChallengeUrl(G.seed, G.score)}`;
+  const ok = await copyTextToClipboard(text);
+  toastNotice(ok ? '战绩文案 + 挑战链接已复制！去粘贴给好友吧' : '复制失败，可手动截图或长按图片保存');
+  AudioSys.click();
+});
+document.getElementById('btn-poster-native')?.addEventListener('click', async () => {
+  const text = `${buildShareText()}，不服来战同一赛道！`;
+  const url = buildChallengeUrl(G.seed, G.score);
+  try {
+    const files = posterBlob ? [new File([posterBlob], 'naiwa-score.png', { type: 'image/png' })] : [];
+    if (files.length && navigator.canShare && navigator.canShare({ files })) {
+      await navigator.share({ title: '奶娃快跑 · 不服来战', text, url, files });
+    } else {
+      await navigator.share({ title: '奶娃快跑 · 不服来战', text, url });
+    }
+  } catch (e) {
+    if (e && e.name !== 'AbortError') {
+      const ok = await copyTextToClipboard(`${text}\n${url}`);
+      if (ok) toastNotice('当前浏览器不支持直接分享，已为你复制文案和链接');
+    }
+  }
+});
+document.getElementById('btn-challenge-seed')?.addEventListener('click', async () => {
+  const url = buildChallengeUrl(G.seed, G.score);
+  const text = `我在《奶娃快跑》跑了 ${G.score} 米，这条赛道有本事来破我纪录！👉 ${url}`;
+  const ok = await copyTextToClipboard(text);
+  toastNotice(ok ? '挑战链接已复制！发给好友 PK 同一条路线 ⚔️' : `复制失败，链接：${url}`, ok ? 3000 : 5500);
+  AudioSys.click();
+});
+
 /* ---------- resize & loop ---------- */
+let dynPixelScale = 1;
 function resize() {
   const w = window.innerWidth || 900, h = window.innerHeight || 640;
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, handheld ? 1.3 : 1.5,
+  const baseRatio = Math.min(window.devicePixelRatio || 1, handheld ? 1.3 : 1.5,
     Math.max(0.75, Math.sqrt(1250000 / (w * h))));
+  const pixelRatio = Math.max(0.55, baseRatio * dynPixelScale);
   if (pixelRatio !== renderer.getPixelRatio()) renderer.setPixelRatio(pixelRatio);
   renderer.setSize(w, h);
   postFX.resize(w, h, renderer.getPixelRatio());
@@ -3031,14 +3855,41 @@ function resize() {
   needsRender = true;
 }
 window.addEventListener('resize', resize);
+if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+  window.visualViewport.addEventListener('resize', resize);
+}
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
 resize();
 
 let lastTime = performance.now();
+let perfAccumMs = 0, perfFrameCount = 0;
+let bodyInRun = false;
 let artLoadScheduled = false;
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const rawDeltaMs = now - lastTime;
+  const dt = Math.max(0, Math.min(0.05, rawDeltaMs / 1000));
   lastTime = now;
+  const inRunNow = G.state === 'play';
+  if (inRunNow !== bodyInRun) {
+    bodyInRun = inRunNow;
+    document.body.classList.toggle('in-run', bodyInRun);
+  }
+  // 手机端动态分辨率调节：帧率偏低时自动降内部分辨率保流畅，富余时再回升
+  if (handheld && inRunNow && rawDeltaMs > 0 && rawDeltaMs < 180) {
+    perfAccumMs += rawDeltaMs;
+    perfFrameCount++;
+    if (perfAccumMs >= 1400 && perfFrameCount >= 8) {
+      const avgMs = perfAccumMs / perfFrameCount;
+      const prevScale = dynPixelScale;
+      if (avgMs > 29 && dynPixelScale > 0.62) dynPixelScale = Math.max(0.62, +(dynPixelScale - 0.14).toFixed(2));
+      else if (avgMs < 19.5 && dynPixelScale < 1) dynPixelScale = Math.min(1, +(dynPixelScale + 0.08).toFixed(2));
+      if (dynPixelScale !== prevScale) resize();
+      perfAccumMs = 0; perfFrameCount = 0;
+    }
+  } else {
+    perfAccumMs = 0; perfFrameCount = 0;
+  }
   if (G.state === 'menu' && homeStage) {
     G.t += dt;
     ensureWorld();

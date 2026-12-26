@@ -18,39 +18,21 @@ const ShopSys = (() => {
     },
   };
 
-  /* 两大主专区：购买类物品 与 升级类物品 彻底分开 */
+  /* 两大主专区：购买与升级分开 */
   const SECTIONS = [
-    {
-      id: 'buy',
-      label: '购买专区',
-      icon: '🛒',
-      subtitle: '包含可叠加携带的「开局消耗道具」与永久解锁的「3D 潮酷装扮」',
-    },
-    {
-      id: 'upgrade',
-      label: '升级专区',
-      icon: '⚡',
-      subtitle: '消耗奶瓶永久提升局内道具持续时间、吸附范围与得分加成',
-    },
+    { id: 'buy', label: '购买', icon: '🛒' },
+    { id: 'upgrade', label: '升级', icon: '⚡' },
   ];
 
   const BUY_GROUPS = [
-    {
-      kind: 'boost',
-      title: '🚀 开局消耗道具',
-      desc: '可重复购买叠加；开启「出战携带」后，下一局开跑自动消耗 1 个生效',
-    },
-    {
-      kind: 'skin',
-      title: '🕶️ 3D 潮酷装扮',
-      desc: '一次购买永久解锁，支持多项同时穿戴，首页与跑酷中奶娃 3D 模型实时可见',
-    },
+    { kind: 'boost', title: '🚀 开局道具' },
+    { kind: 'skin', title: '🕶️ 3D 装扮' },
   ];
 
   const KIND_META = {
-    boost: { label: '消耗道具', tag: '开局消耗' },
-    skin: { label: '外观装扮', tag: '3D 装扮' },
-    upgrade: { label: '等级强化', tag: '永久强化' },
+    boost: { label: '开局道具', tag: '道具' },
+    skin: { label: '3D 装扮', tag: '装扮' },
+    upgrade: { label: '属性强化', tag: '强化' },
   };
 
   const ITEMS = [
@@ -62,8 +44,7 @@ const ShopSys = (() => {
       icon: '🛡️',
       name: '开局相信光盾',
       price: 15,
-      summary: '开局自带 1 层「相信光盾」护体，出门再也不怕撞早八闹钟。',
-      effectText: '局内效果：开跑直接获得 1 层光盾（可与局内拾取叠加）',
+      effectText: '开局 +1 光盾',
     },
     {
       id: 'start_rocket',
@@ -72,8 +53,7 @@ const ShopSys = (() => {
       icon: '🚀',
       name: '早八冲刺火箭',
       price: 35,
-      summary: '铃响直接升空高空巡航，把豆包老师甩在教学楼后头！',
-      effectText: '局内效果：开跑立即触发「奥利给」火箭高空飞行并刷出空中奶粉',
+      effectText: '开局火箭冲刺',
     },
     {
       id: 'double_milk',
@@ -81,9 +61,8 @@ const ShopSys = (() => {
       kind: 'boost',
       icon: '🍼',
       name: '双倍奶瓶体验卡',
-      price: 50,
-      summary: '喝最香的奶，跑最野的路，本局所有奶瓶与奶粉收益翻倍。',
-      effectText: '局内效果：单局全程拾取奶瓶 (+2) 与金装奶粉/热梗 (+10) 收益 ×2',
+      price: 25,
+      effectText: '本局奶瓶收益 ×2',
     },
 
     /* ---------- 购买专区：3D 潮酷装扮 (skin) ---------- */
@@ -94,8 +73,7 @@ const ShopSys = (() => {
       icon: '🕶️',
       name: '街溜子墨镜',
       price: 800,
-      summary: '戴上这副金框黑片六亲不认墨镜，奶昔商业街你最靓。',
-      effectText: '3D 外观：奶娃面部实时佩戴炫酷黑金太阳镜',
+      effectText: '3D 墨镜 · 开局磁吸4.5s',
     },
     {
       id: 'skin_crown',
@@ -104,8 +82,7 @@ const ShopSys = (() => {
       icon: '👑',
       name: '遥遥领先小皇冠',
       price: 2000,
-      summary: '保研级宝石金冠加持，豆包老师看了都想给你加学分。',
-      effectText: '3D 外观：奶娃头顶实时佩戴镶钻纯金小皇冠',
+      effectText: '3D 皇冠 · 连击上限×5',
     },
     {
       id: 'skin_pass',
@@ -114,8 +91,7 @@ const ShopSys = (() => {
       icon: '📘',
       name: '免交作业金牌',
       price: 1500,
-      summary: '传说中的免死金牌，背在身上跑酷自带金星尾迹与专属台词。',
-      effectText: '3D 外观：背部佩戴「免交作业」金牌 + 跑酷金星粒子 + 开场彩蛋台词',
+      effectText: '3D 金牌 · 每局免死一次',
     },
 
     /* ---------- 升级专区：属性等级强化 (upgrade, Lv.0 -> Lv.5) ---------- */
@@ -127,12 +103,11 @@ const ShopSys = (() => {
       name: '磁吸小羊扩音器',
       prices: [20, 35, 50, 70, 95],
       maxLevel: 5,
-      summary: '强化磁吸小羊声波功率，大幅延长磁吸持续时间并扩大吸奶瓶距离。',
-      effectText: '每级提升：磁吸时间 +1.5 秒，吸附半径 +2.2 米',
+      effectText: '每级：磁吸 +1.5s / 范围 +2.2m',
       formatLevel(lv) {
         const dur = (8 + lv * 1.5).toFixed(1);
         const range = (20 + lv * 2.2).toFixed(1);
-        return `持续 ${dur}s · 范围 ${range}m`;
+        return `${dur}s · ${range}m`;
       },
     },
     {
@@ -143,11 +118,10 @@ const ShopSys = (() => {
       name: '奥利给推进器',
       prices: [25, 40, 60, 85, 115],
       maxLevel: 5,
-      summary: '扩容火箭背包高能燃料，在天上多飞好几秒、多吸几罐金装奶粉。',
-      effectText: '每级提升：火箭高空飞行持续时间 +1.0 秒（含开局火箭）',
+      effectText: '每级：飞行 +1.0s',
       formatLevel(lv) {
         const dur = (7 + lv * 1.0).toFixed(1);
-        return `高空飞行 ${dur}s`;
+        return `${dur}s`;
       },
     },
     {
@@ -158,10 +132,9 @@ const ShopSys = (() => {
       name: '光之信念镀膜',
       prices: [30, 50, 75, 105, 140],
       maxLevel: 5,
-      summary: '强化光盾与冲刺肘飞障碍时的冲击力，每次肘飞障碍直接奖励额外距离！',
-      effectText: '每级提升：每次肘飞障碍物额外奖励 +10 米距离得分',
+      effectText: '每级：肘飞障碍 +10米',
       formatLevel(lv) {
-        return lv === 0 ? '无额外米数加成' : `肘飞障碍 +${lv * 10} 米/次`;
+        return `+${lv * 10}米`;
       },
     },
   ];
@@ -360,7 +333,7 @@ const ShopSys = (() => {
     if (!banner) return;
     const has = Boolean(previewSkins);
     banner.classList.toggle('hidden', !has);
-    if (has && lbl) lbl.textContent = `✨ 正在试穿：${previewLabel || '3D 装扮'}`;
+    if (has && lbl) lbl.textContent = `试穿：${previewLabel || '3D 装扮'}`;
   }
 
   function clearPreview() {
@@ -382,7 +355,7 @@ const ShopSys = (() => {
     }
     if (previewSkins && previewSkins[key]) {
       clearPreview();
-      setNotice('👌 已还原奶娃当前实际穿搭。', 'info');
+      setNotice('已还原穿搭', 'info');
       return;
     }
     previewSkins = { [key]: true };
@@ -391,7 +364,7 @@ const ShopSys = (() => {
     notifyChange();
     notifySkinFocus(key);
     renderContent();
-    setNotice(`👀 正在右侧 3D 展台试穿预览「${item.name}」（可拖拽 360° 端详）！`, 'ok');
+    setNotice(`试穿：${item.name}`, 'ok');
   }
 
   function getArmedBoosts() {
@@ -475,10 +448,17 @@ const ShopSys = (() => {
     syncEntryBadges();
   }
 
-  function defaultNoticeText() {
-    return activeSection === 'buy'
-      ? '🛒 购买专区：开局道具买完默认勾选「出战携带」，下局开跑自动生效；3D 装扮解锁后可在首页直接看到奶娃穿戴效果！'
-      : '⚡ 升级专区：强化等级永久有效，直接提升局内磁吸小羊、奥利给火箭与相信光盾的实战威力！';
+  function hideNotice() {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('shop-notice');
+    if (!banner) return;
+    banner.classList.add('hidden');
+    banner.classList.remove('pop');
+    banner.textContent = '';
   }
 
   function setNotice(text, tone = 'info') {
@@ -487,18 +467,11 @@ const ShopSys = (() => {
     if (!banner) return;
     banner.textContent = text;
     banner.dataset.tone = tone;
-    banner.classList.remove('pop');
+    banner.classList.remove('hidden', 'pop');
     void banner.offsetWidth;
     banner.classList.add('pop');
     if (noticeTimer) clearTimeout(noticeTimer);
-    if (tone !== 'info') {
-      noticeTimer = setTimeout(() => {
-        if (banner) {
-          banner.textContent = defaultNoticeText();
-          banner.dataset.tone = 'info';
-        }
-      }, 4500);
-    }
+    noticeTimer = setTimeout(hideNotice, 2400);
   }
 
   function pulseWallet() {
@@ -530,13 +503,14 @@ const ShopSys = (() => {
     }
     if (data.armedBoosts[item.id]) {
       delete data.armedBoosts[item.id];
-      setNotice(`⏸ 已取消携带「${item.name}」，库存将保留在背包中。`, 'info');
+      setNotice('已取消出战', 'info');
     } else {
       data.armedBoosts[item.id] = true;
-      setNotice(`⚡ 已勾选携带「${item.name}」，下一局开跑时将自动消耗 1 个生效！`, 'ok');
+      setNotice('已设出战', 'ok');
     }
     saveData();
     syncEntryBadges();
+    renderHeaderStats();
     renderContent();
     notifyChange();
     return true;
@@ -563,12 +537,7 @@ const ShopSys = (() => {
       }
       saveData();
       if (typeof AudioSys !== 'undefined') AudioSys.click();
-      setNotice(
-        nextState
-          ? `✨ 已为奶娃穿戴 3D 装扮「${item.name}」！右侧 3D 展台已实时换装，可拖拽 360° 查看～`
-          : `👌 已卸下「${item.name}」。`,
-        'ok'
-      );
+      setNotice(nextState ? '已穿戴' : '已卸下', nextState ? 'ok' : 'info');
       renderHeaderStats();
       renderContent();
       syncEntryBadges();
@@ -582,7 +551,7 @@ const ShopSys = (() => {
       const lv = data.levels[item.id] || 0;
       if (lv >= item.maxLevel) {
         if (typeof AudioSys !== 'undefined') AudioSys.click();
-        setNotice(`🏆 「${item.name}」已达最高等级 Lv.${item.maxLevel}！`, 'ok');
+        setNotice('已满级', 'info');
         return false;
       }
     }
@@ -594,7 +563,7 @@ const ShopSys = (() => {
         AudioSys.tone(220, 0.14, 'sawtooth', 0.14, 145);
       }
       shakeWallet();
-      setNotice(`🍼 奶瓶不够啦！${item.kind === 'upgrade' ? '升级' : '购买'}「${item.name}」还差 ${lack} 个奶瓶，去跑两把或点下方「测试领奶瓶」吧～`, 'warn');
+      setNotice(`奶瓶不足（差 ${lack}🍼）`, 'warn');
       return false;
     }
 
@@ -605,12 +574,12 @@ const ShopSys = (() => {
       data.counts[item.id] = (data.counts[item.id] || 0) + 1;
       data.armedBoosts[item.id] = true;
       if (typeof AudioSys !== 'undefined') AudioSys.coin();
-      setNotice(`✅ 购买成功！消耗 ${price} 🍼 入手「${item.name}」（库存 ×${data.counts[item.id]}，已自动勾选下局出战携带）`, 'ok');
+      setNotice('已购入 ×1', 'ok');
     } else if (item.kind === 'upgrade') {
       const nextLv = (data.levels[item.id] || 0) + 1;
       data.levels[item.id] = nextLv;
       if (typeof AudioSys !== 'undefined') AudioSys.power();
-      setNotice(`⚡ 强化成功！消耗 ${price} 🍼 将「${item.name}」升至 Lv.${nextLv}/${item.maxLevel}（${item.formatLevel(nextLv)}）！`, 'ok');
+      setNotice(`升级至 Lv.${nextLv}`, 'ok');
     } else if (item.kind === 'skin') {
       const skinKey = item.id.replace('skin_', '');
       data.unlockedSkins[item.id] = true;
@@ -621,7 +590,7 @@ const ShopSys = (() => {
         syncPreviewBanner();
       }
       if (typeof AudioSys !== 'undefined') AudioSys.power();
-      setNotice(`🎉 解锁成功！消耗 ${price} 🍼 入手并穿戴 3D 装扮「${item.name}」！`, 'ok');
+      setNotice('已穿戴', 'ok');
       notifySkinFocus(skinKey);
     }
 
@@ -651,12 +620,12 @@ const ShopSys = (() => {
       const armedCount = (armed.startShield ? 1 : 0) + (armed.startRocket ? 1 : 0) + (armed.doubleMilk ? 1 : 0);
       const skinCount = Object.keys(data.equippedSkins).filter(k => data.equippedSkins[k]).length;
       if (armedCount > 0) {
-        shopSub.textContent = `⚡ 已带 ${armedCount} 件开局道具`;
+        shopSub.textContent = `待出战 ${armedCount}`;
       } else if (skinCount > 0) {
-        shopSub.textContent = `✨ 已穿戴 ${skinCount} 件装扮`;
+        shopSub.textContent = `装扮 ${skinCount}`;
       } else {
         const ownedCount = getOwnedTotalCount();
-        shopSub.textContent = ownedCount > 0 ? `已解锁 ${ownedCount} 项内容` : '购买道具 · 强化升级';
+        shopSub.textContent = ownedCount > 0 ? `已拥 ${ownedCount}` : '道具 · 升级';
       }
     }
   }
@@ -677,16 +646,17 @@ const ShopSys = (() => {
     const summaryEl = document.getElementById('shop-summary-stats');
     if (!summaryEl) return;
     const armed = getArmedBoosts();
-    const armedList = [
-      armed.startShield ? '🛡️' : '',
-      armed.startRocket ? '🚀' : '',
-      armed.doubleMilk ? '🍼' : '',
-    ].filter(Boolean).join(' ') || '无';
+    const armedCount = (armed.startShield ? 1 : 0) + (armed.startRocket ? 1 : 0) + (armed.doubleMilk ? 1 : 0);
+    const skinItems = ITEMS.filter(i => i.kind === 'skin');
+    const unlockedSkins = skinItems.filter(i => !!data.unlockedSkins[i.id]).length;
+    const upgradeItems = ITEMS.filter(i => i.kind === 'upgrade');
+    const totalLv = upgradeItems.reduce((sum, i) => sum + (data.levels[i.id] || 0), 0);
+    const maxLv = upgradeItems.reduce((sum, i) => sum + (i.maxLevel || 5), 0);
     const chips = [
-      { label: '当前可用奶瓶', val: `🍼 ${data.bottles}` },
-      { label: '累计跑酷获得', val: `${data.totalEarned} 🍼` },
-      { label: '下局出战携带', val: armedList },
-      { label: '上局带回奶瓶', val: `+${data.lastRunBottles} 🍼` },
+      { label: '装扮', val: `${unlockedSkins}/${skinItems.length}` },
+      { label: '强化', val: `${totalLv}/${maxLv}` },
+      { label: '待出战', val: String(armedCount) },
+      { label: '累计', val: `${data.totalEarned}🍼` },
     ];
     summaryEl.innerHTML = chips.map(c => (
       `<div class="ach-stat-chip"><small>${c.label}</small><b>${c.val}</b></div>`
@@ -706,7 +676,6 @@ const ShopSys = (() => {
         <span class="shop-main-tab-ic">${sec.icon}</span>
         <span class="shop-main-tab-txt">
           <strong>${sec.label} <small>(${count})</small></strong>
-          <small>${sec.subtitle}</small>
         </span>
       </button>`;
     }).join('');
@@ -718,7 +687,7 @@ const ShopSys = (() => {
         if (typeof AudioSys !== 'undefined') AudioSys.click();
         renderSectionTabs();
         renderContent();
-        setNotice(defaultNoticeText(), 'info');
+        hideNotice();
       });
     });
   }
@@ -738,22 +707,22 @@ const ShopSys = (() => {
       if (count > 0) cardClass += ' owned';
       if (armed) cardClass += ' equipped';
       statusHtml = `
-        <span class="shop-stock-pill ${count > 0 ? 'has-stock' : ''}">背包库存：×${count}</span>
-        ${count > 0 ? `<span class="shop-arm-badge ${armed ? 'on' : ''}">${armed ? '⚡ 下局出战' : '⏸ 未携带'}</span>` : ''}
+        <span class="shop-stock-pill ${count > 0 ? 'has-stock' : ''}">持有 ×${count}</span>
+        ${count > 0 ? `<span class="shop-arm-badge ${armed ? 'on' : ''}">${armed ? '出战 ✓' : '未带'}</span>` : ''}
       `;
       if (count > 0) {
         actionsHtml = `
           <div class="shop-btn-row">
             <button type="button" class="shop-buy-btn is-equip ${armed ? 'active' : ''}" data-shop-arm="${item.id}">
-              ${armed ? '✓ 出战携带中' : '携带出战'}
+              ${armed ? '出战 ✓' : '未带'}
             </button>
             <button type="button" class="shop-buy-btn shop-buy-more ${canAfford ? '' : 'lacking'}" data-shop-buy="${item.id}" title="再买 1 个">
-              <span>+1</span><strong class="shop-price">🍼 ${price}</strong>
+              <span>+1</span><strong class="shop-price">🍼${price}</strong>
             </button>
           </div>`;
       } else {
         actionsHtml = `<button type="button" class="shop-buy-btn ${canAfford ? '' : 'lacking'}" data-shop-buy="${item.id}">
-          <span>购买并携带</span><strong class="shop-price">🍼 ${price}</strong>
+          <span>购买</span><strong class="shop-price">🍼${price}</strong>
         </button>`;
       }
     } else if (item.kind === 'upgrade') {
@@ -764,6 +733,7 @@ const ShopSys = (() => {
       if (lv >= max) cardClass += ' maxed';
       const curDesc = item.formatLevel ? item.formatLevel(lv) : `Lv.${lv}`;
       const nextDesc = (lv < max && item.formatLevel) ? item.formatLevel(lv + 1) : '';
+      const statLine = nextDesc ? `${curDesc} → ${nextDesc}` : `${curDesc} · MAX`;
       statusHtml = `
         <div class="shop-upg-meta">
           <div class="shop-lv-row">
@@ -771,15 +741,14 @@ const ShopSys = (() => {
             <span class="shop-lv-num">Lv.${lv}/${max}</span>
           </div>
           <div class="shop-lv-compare">
-            <span class="cur">当前：${curDesc}</span>
-            ${nextDesc ? `<span class="nxt">下一级：${nextDesc}</span>` : '<span class="nxt">已达最高等级</span>'}
+            <span class="nxt">${statLine}</span>
           </div>
         </div>`;
       if (lv >= max) {
-        actionsHtml = `<button type="button" class="shop-buy-btn is-maxed" disabled>✨ 已满级 (Lv.${max})</button>`;
+        actionsHtml = `<button type="button" class="shop-buy-btn is-maxed" disabled>已满级</button>`;
       } else {
         actionsHtml = `<button type="button" class="shop-buy-btn ${canAfford ? '' : 'lacking'}" data-shop-buy="${item.id}">
-          <span>强化至 Lv.${lv + 1}</span><strong class="shop-price">🍼 ${price}</strong>
+          <span>升级</span><strong class="shop-price">🍼${price}</strong>
         </button>`;
       }
     } else if (item.kind === 'skin') {
@@ -790,19 +759,19 @@ const ShopSys = (() => {
       if (unlocked) cardClass += ' owned';
       if (equipped) cardClass += ' equipped';
       statusHtml = `<span class="shop-stock-pill ${unlocked || previewing ? 'has-stock' : ''}">${
-        equipped ? '✨ 奶娃穿戴中' : previewing ? '👀 3D 试穿中' : unlocked ? '✅ 已永久解锁' : '🔒 未解锁装扮'
+        equipped ? '已穿戴' : previewing ? '试穿中' : unlocked ? '已拥有' : '未解锁'
       }</span>`;
       if (unlocked) {
         actionsHtml = `<button type="button" class="shop-buy-btn is-equip ${equipped ? 'active' : ''}" data-shop-buy="${item.id}">
-          ${equipped ? '✓ 穿戴中（点击卸下）' : '立即穿戴'}
+          ${equipped ? '卸下' : '穿戴'}
         </button>`;
       } else {
         actionsHtml = `<div class="shop-btn-row">
-          <button type="button" class="shop-try-btn ${previewing ? 'active' : ''}" data-shop-preview="${item.id}" title="在 3D 展台试穿看看效果">
-            ${previewing ? '✓ 试穿中' : '👀 试穿'}
+          <button type="button" class="shop-try-btn ${previewing ? 'active' : ''}" data-shop-preview="${item.id}" title="3D 试穿">
+            ${previewing ? '试穿中' : '试穿'}
           </button>
           <button type="button" class="shop-buy-btn ${canAfford ? '' : 'lacking'}" data-shop-buy="${item.id}">
-            <span>解锁</span><strong class="shop-price">🍼 ${price}</strong>
+            <span>购买</span><strong class="shop-price">🍼 ${price}</strong>
           </button>
         </div>`;
       }
@@ -817,7 +786,6 @@ const ShopSys = (() => {
             <span class="shop-kind-pill" data-kind="${item.kind}">${meta.tag}</span>
           </div>
           <p class="shop-card-effect">${item.effectText}</p>
-          <p class="shop-card-desc">${item.summary}</p>
         </div>
       </div>
       <div class="shop-card-foot">
@@ -839,7 +807,6 @@ const ShopSys = (() => {
         return `<section class="shop-sub-block">
           <div class="shop-sub-head">
             <h3>${group.title}</h3>
-            <small>${group.desc}</small>
           </div>
           <div class="shop-grid">
             ${list.map(renderItemCard).join('')}
@@ -851,8 +818,7 @@ const ShopSys = (() => {
       container.className = 'shop-sections-wrap';
       container.innerHTML = `<section class="shop-sub-block">
         <div class="shop-sub-head">
-          <h3>⚡ 属性等级强化（Lv.0 → Lv.5）</h3>
-          <small>升级后永久生效，对每局拾取的道具和开局携带道具均适用</small>
+          <h3>⚡ 属性强化</h3>
         </div>
         <div class="shop-grid">
           ${list.map(renderItemCard).join('')}
@@ -891,7 +857,7 @@ const ShopSys = (() => {
     if (typeof document !== 'undefined') {
       const btn = document.getElementById('btn-shop-reset');
       if (btn) {
-        btn.textContent = '重置商店数据';
+        btn.textContent = '重置数据';
         btn.classList.remove('armed');
       }
     }
@@ -911,7 +877,7 @@ const ShopSys = (() => {
       renderHeaderStats();
       renderSectionTabs();
       renderContent();
-      setNotice('🧹 商店数据、强化等级、3D 装扮与奶瓶余额已重置为初始状态。', 'info');
+      setNotice('已重置', 'info');
     }
   }
 
@@ -927,7 +893,7 @@ const ShopSys = (() => {
     renderHeaderStats();
     renderSectionTabs();
     renderContent();
-    setNotice(defaultNoticeText(), 'info');
+    hideNotice();
     modal.classList.remove('hidden');
     notifyModal(true);
     if (typeof AudioSys !== 'undefined') AudioSys.click();
@@ -938,6 +904,7 @@ const ShopSys = (() => {
   function closeModal() {
     if (typeof document === 'undefined') return;
     disarmReset();
+    hideNotice();
     const modal = document.getElementById('shop-modal');
     if (modal) {
       modal.classList.remove('mobile-preview');
@@ -963,6 +930,11 @@ const ShopSys = (() => {
 
   function handleEscape() {
     if (isModalOpen()) {
+      const modal = document.getElementById('shop-modal');
+      if (modal && modal.classList.contains('mobile-preview')) {
+        modal.classList.remove('mobile-preview');
+        return true;
+      }
       closeModal();
       return true;
     }
@@ -1001,26 +973,14 @@ const ShopSys = (() => {
       });
     }
 
-    const testAddBtn = document.getElementById('btn-shop-test-add');
-    if (testAddBtn) {
-      testAddBtn.addEventListener('click', () => {
-        if (typeof AudioSys !== 'undefined') {
-          AudioSys.init();
-          AudioSys.coin();
-        }
-        addBottles(100, { fromRun: false });
-        pulseWallet();
-        setNotice('🧪 测试发放成功！已为你增加 +100 🍼 奶瓶，快去购买道具或强化等级吧～', 'ok');
-      });
-    }
-
     const resetBtn = document.getElementById('btn-shop-reset');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         if (!resetArmed) {
           resetArmed = true;
-          resetBtn.textContent = '再次点击确认清空';
+          resetBtn.textContent = '再次点击确认重置';
           resetBtn.classList.add('armed');
+          setNotice('再次点击确认重置', 'warn');
           if (typeof AudioSys !== 'undefined') AudioSys.click();
           resetConfirmTimer = setTimeout(disarmReset, 3500);
           return;
@@ -1074,7 +1034,7 @@ const ShopSys = (() => {
       clearPreviewBtn.addEventListener('click', () => {
         if (typeof AudioSys !== 'undefined') AudioSys.click();
         clearPreview();
-        setNotice('👌 已还原奶娃当前实际穿搭。', 'info');
+        setNotice('已还原穿搭', 'info');
       });
     }
 

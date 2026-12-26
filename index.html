@@ -2,13 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#173632">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>奶娃快跑 · 热梗跑酷</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='88'%3E%F0%9F%8D%BC%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="style.css?v=20261203">
-<link rel="preload" href="game.js?v=20261203" as="script">
+<link rel="stylesheet" href="style.css?v=20261228">
+<link rel="preload" href="game.js?v=20261228" as="script">
 </head>
 <body>
 <div id="stage">
@@ -24,7 +28,12 @@
         <div id="overdrive-badge" class="hud-overdrive hidden" aria-live="polite">🔥 狂暴 ×2</div>
       </div>
       <div id="powerbars"></div>
+      <div id="combo-badge" class="hud-combo hidden" aria-live="off">
+        <span class="combo-mult" id="combo-mult">×1</span>
+        <span class="combo-side"><strong id="combo-count">0 连击</strong><i class="combo-track"><b id="combo-fill"></b></i></span>
+      </div>
     </div>
+    <div id="challenge-hud" class="hud-challenge hidden"><span id="challenge-text"></span></div>
     <div class="hud-right">
       <div class="volume-widget" data-volume-widget>
         <button id="btn-mute" type="button" class="icon-btn volume-trigger" aria-label="调节音量" aria-expanded="false" title="调节音量 (M 静音)">🔊</button>
@@ -49,29 +58,23 @@
     </div>
     <div class="home-panel">
       <h1 class="game-title">奶娃快跑</h1>
-      <p class="tagline">沿车顶连跳，甩开豆包老师。</p>
       <div class="home-actions">
         <button id="btn-start" class="home-start"><span id="start-label">开跑</span><span class="start-arrow" aria-hidden="true">→</span></button>
-        <div class="best-line"><small>最佳距离</small><strong><span id="best-menu">0</span><small>米</small></strong></div>
+        <div class="best-line"><small>最佳</small><strong><span id="best-menu">0</span><small>米</small></strong></div>
       </div>
       <div class="home-ach-row">
         <button id="btn-shop-menu" type="button" class="ach-entry-btn shop-entry-btn" aria-label="打开奶瓶商店">
           <span class="ach-entry-trophy" aria-hidden="true">🏪</span>
-          <span class="ach-entry-text">
-            <strong>奶瓶商店</strong>
-            <small id="shop-menu-sub">用奶瓶兑好物</small>
-          </span>
+          <span class="ach-entry-text"><strong>奶瓶商店</strong></span>
           <span class="ach-entry-count shop-entry-count" id="shop-menu-bottles">🍼 0</span>
         </button>
         <button id="btn-ach-menu" type="button" class="ach-entry-btn" aria-label="打开成就图鉴">
           <span class="ach-entry-trophy" aria-hidden="true">🏆</span>
-          <span class="ach-entry-text">
-            <strong>成就图鉴</strong>
-            <small id="ach-menu-rank">🍼 早八菜鸟</small>
-          </span>
+          <span class="ach-entry-text"><strong>成就图鉴</strong></span>
           <span class="ach-entry-count" id="ach-menu-count">0/50</span>
         </button>
       </div>
+      <div id="challenge-menu-tag" class="challenge-menu-tag hidden"></div>
       <div class="loading-panel">
         <div class="loading-copy">
           <span id="loading-stage" aria-live="polite">正在启动游戏</span>
@@ -82,11 +85,11 @@
         </div>
       </div>
       <div class="howto" aria-label="操作方式">
-        <div class="howto-item"><kbd class="key desktop-key">←　→</kbd><span class="key touch-key">左右滑</span><span>换道</span></div>
-        <div class="howto-item"><kbd class="key desktop-key">↑ / 空格</kbd><span class="key touch-key">上滑</span><span>跳跃</span></div>
-        <div class="howto-item"><kbd class="key desktop-key">↓</kbd><span class="key touch-key">下滑</span><span>滑铲</span></div>
+        <div class="howto-item"><kbd class="key desktop-key">←→</kbd><span class="key touch-key">左右滑</span><span>换道</span></div>
+        <div class="howto-item"><kbd class="key desktop-key">↑</kbd><span class="key touch-key">上滑</span><span>跳</span></div>
+        <div class="howto-item"><kbd class="key desktop-key">↓</kbd><span class="key touch-key">下滑</span><span>滑</span></div>
+        <div class="howto-item howto-desktop-only"><kbd class="key desktop-key">P</kbd><span>暂停</span></div>
       </div>
-      <p class="meme-foot" id="menu-tip"></p>
     </div>
   </div>
 
@@ -108,22 +111,21 @@
   </div>
 
   <div id="pause" class="overlay hidden">
-    <h2 class="pause-title" id="pause-title">摸鱼中…</h2>
-    <p class="pause-quip" id="pause-quip">如何呢，又能怎？先歇一下。</p>
+    <h2 class="pause-title" id="pause-title">暂停</h2>
     <div class="pause-volume" data-volume-inline aria-label="暂停界面音量调节">
       <span class="pause-volume-label">音量</span>
       <button type="button" class="volume-mute-btn" aria-label="静音开关" title="静音开关 (M)">🔊</button>
       <input type="range" class="volume-slider" min="0" max="100" step="1" value="85" aria-label="总音量">
       <span class="volume-value">85%</span>
     </div>
-    <div class="pause-quality" aria-label="画面特效设置">
-      <span class="pause-volume-label">画质特效</span>
-      <button id="btn-gfx-toggle" type="button" class="gfx-toggle-btn">✨ 高画质（辉光）</button>
+    <div class="pause-quality" aria-label="画质设置">
+      <span class="pause-volume-label">画质</span>
+      <button id="btn-gfx-toggle" type="button" class="gfx-toggle-btn">✨ 高画质</button>
     </div>
     <div class="over-btns">
-      <button id="btn-resume" class="big-btn">继续卷</button>
+      <button id="btn-resume" class="big-btn">继续</button>
       <button id="btn-ach-pause" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-pause-count">0/50</span></button>
-      <button id="btn-pause-menu" class="big-btn ghost-btn">返回开始页</button>
+      <button id="btn-pause-menu" class="big-btn ghost-btn">返回首页</button>
     </div>
   </div>
 
@@ -131,22 +133,47 @@
     <h2 class="over-title">芭比Q了！</h2>
     <p id="verdict" class="verdict"></p>
     <div class="over-stats">
-      <div><b><span id="final-score">0</span><small class="stat-unit">米</small></b><small>本次距离</small></div>
+      <div><b><span id="final-score">0</span><small class="stat-unit">米</small></b><small>距离</small></div>
       <div><b id="final-coins">0</b><small>本局奶瓶</small></div>
-      <div><b><span id="final-total-coins">0</span><small class="stat-unit">🍼</small></b><small>奶瓶余额</small></div>
-      <div><b><span id="final-best">0</span><small class="stat-unit">米</small></b><small>最佳距离</small></div>
+      <div><b><span id="final-total-coins">0</span><small class="stat-unit">🍼</small></b><small>余额</small></div>
+      <div><b><span id="final-best">0</span><small class="stat-unit">米</small></b><small>最佳</small></div>
     </div>
-    <p id="new-record" class="new-record hidden">🏆 新纪录！遥遥领先！</p>
+    <p id="new-record" class="new-record hidden">🏆 新纪录！</p>
+    <div class="over-extra-stats">
+      <span>🔥 最高连击 <b id="final-combo">0</b></span>
+      <span>⚡ 擦身 <b id="final-nearmiss">0</b></span>
+      <span>💥 肘飞 <b id="final-elbows">0</b></span>
+    </div>
+    <p id="challenge-result" class="challenge-result hidden"></p>
     <div id="over-ach-strip" class="over-ach-strip hidden" aria-label="本局新解锁成就">
-      <div class="over-ach-head">🎉 本局新达成成就（点击看详细说明）</div>
+      <div class="over-ach-head">🏆 本局新成就</div>
       <div id="over-ach-list" class="over-ach-list"></div>
     </div>
     <div class="over-btns">
-      <button id="btn-restart" class="big-btn">再跑一局</button>
+      <button id="btn-restart" class="big-btn">再来一局</button>
       <button id="btn-ach-over" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-over-count">0/50</span></button>
-      <button id="btn-menu" class="big-btn ghost-btn">返回菜单</button>
+      <button id="btn-menu" class="big-btn ghost-btn">首页</button>
     </div>
-    <p class="meme-foot" id="over-foot">奶娃倒下了，但没完全倒下</p>
+    <div class="over-share-row">
+      <button id="btn-share-poster" type="button" class="big-btn ghost-btn share-btn">📸 晒成绩海报</button>
+      <button id="btn-challenge-seed" type="button" class="big-btn ghost-btn share-btn">⚔️ 发路线挑战</button>
+    </div>
+  </div>
+
+  <div id="poster-modal" class="poster-modal hidden" role="dialog" aria-modal="true" aria-labelledby="poster-title">
+    <div class="poster-dialog">
+      <div class="poster-head">
+        <h3 id="poster-title">📸 战绩海报</h3>
+        <button id="btn-poster-close" type="button" class="icon-btn poster-close" aria-label="关闭海报">✕</button>
+      </div>
+      <div class="poster-canvas-wrap"><img id="poster-img" alt="奶娃快跑成绩海报" /></div>
+      <p class="poster-tip">也可直接长按图片保存到手机相册</p>
+      <div class="poster-btns">
+        <button id="btn-poster-native" type="button" class="big-btn poster-btn">📤 分享好友</button>
+        <button id="btn-poster-download" type="button" class="big-btn ghost-btn poster-btn">⬇️ 保存图片</button>
+        <button id="btn-poster-copy" type="button" class="big-btn ghost-btn poster-btn">🔗 复制战绩</button>
+      </div>
+    </div>
   </div>
 
   <div id="ach-toast-layer" aria-live="polite" aria-atomic="true"></div>
@@ -155,8 +182,7 @@
     <div class="ach-dialog" tabindex="-1">
       <div class="ach-header">
         <div class="ach-header-title">
-          <h2 id="ach-modal-title">🏆 奶娃成就图鉴</h2>
-          <small>点击已解锁成就可查看详细档案与豆包老师批注</small>
+          <h2 id="ach-modal-title">🏆 成就图鉴</h2>
         </div>
         <button id="btn-ach-close" type="button" class="icon-btn ach-close-btn" aria-label="关闭成就图鉴" title="关闭 (Esc)">✕</button>
       </div>
@@ -167,8 +193,7 @@
         <div id="ach-grid" class="ach-grid"></div>
       </div>
       <div class="ach-footer">
-        <button id="btn-ach-reset" type="button" class="ach-reset-btn">重置成就数据</button>
-        <span class="ach-footer-tip">纯荣誉收藏 · 成就自动保存在本机浏览器</span>
+        <button id="btn-ach-reset" type="button" class="ach-reset-btn">重置数据</button>
       </div>
     </div>
   </div>
@@ -183,21 +208,21 @@
         <h3 id="ach-detail-title" class="ach-detail-title">成就名称</h3>
       </div>
       <div class="ach-detail-section">
-        <div class="ach-detail-label">🎯 达成条件</div>
+        <div class="ach-detail-label">条件</div>
         <p id="ach-detail-cond" class="ach-detail-cond"></p>
         <p id="ach-detail-snap" class="ach-detail-snap"></p>
       </div>
       <div class="ach-detail-section">
-        <div class="ach-detail-label">📖 详细说明</div>
+        <div class="ach-detail-label">简介</div>
         <p id="ach-detail-story" class="ach-detail-story"></p>
       </div>
       <div class="ach-detail-teacher">
-        <span class="ach-teacher-badge">豆包老师批注</span>
+        <span class="ach-teacher-badge">豆包批注</span>
         <p id="ach-detail-note"></p>
       </div>
       <div id="ach-detail-meta" class="ach-detail-meta"></div>
       <div class="ach-detail-actions">
-        <button id="btn-ach-replay" type="button" class="ach-replay-btn">🔊 重播解锁特效</button>
+        <button id="btn-ach-replay" type="button" class="ach-replay-btn">🔊 重播特效</button>
       </div>
     </div>
   </div>
@@ -206,47 +231,41 @@
     <div class="ach-dialog shop-dialog">
       <div class="ach-header shop-header">
         <div class="ach-header-title">
-          <h2 id="shop-modal-title">🏪 奶娃小卖部 · 奶瓶商店</h2>
-          <small>分为「购买专区」与「升级专区」，用跑酷攒下的奶瓶武装奶娃！</small>
+          <h2 id="shop-modal-title">🏪 奶瓶商店</h2>
         </div>
         <div class="shop-header-right">
           <button id="btn-shop-stage-toggle" type="button" class="shop-stage-toggle-btn" title="全屏 3D 试衣查看">👀 3D试衣</button>
           <div id="shop-wallet-pill" class="shop-wallet-pill" title="当前可用奶瓶余额">
             <span class="shop-wallet-icon" aria-hidden="true">🍼</span>
-            <span class="shop-wallet-label">奶瓶余额</span>
             <strong id="shop-balance-num">0</strong>
           </div>
           <button id="btn-shop-close" type="button" class="icon-btn ach-close-btn" aria-label="关闭奶瓶商店" title="关闭 (Esc)">✕</button>
         </div>
       </div>
       <div class="ach-scroll shop-scroll">
-        <div id="shop-notice" class="shop-notice" data-tone="info" role="status" aria-live="polite">
-          💡 提示：目前为商店测试版，每次跑酷拾取的奶瓶都会自动记入余额，具体局内加成后续实装。
-        </div>
+        <div id="shop-notice" class="shop-notice hidden" data-tone="info" role="status" aria-live="polite"></div>
         <div id="shop-summary-stats" class="ach-lifetime-stats shop-summary-stats"></div>
         <div id="shop-tabs" class="ach-tabs shop-tabs" role="tablist" aria-label="商店商品分类"></div>
         <div id="shop-grid" class="shop-grid"></div>
       </div>
       <div class="ach-footer shop-footer">
         <div class="shop-footer-btns">
-          <button id="btn-shop-test-add" type="button" class="shop-test-btn">🧪 测试领奶瓶 (+100 🍼)</button>
-          <button id="btn-shop-reset" type="button" class="ach-reset-btn">重置商店数据</button>
+          <button id="btn-shop-reset" type="button" class="ach-reset-btn">重置数据</button>
         </div>
-        <span class="ach-footer-tip">奶瓶与已购商品自动保存在本机浏览器</span>
       </div>
     </div>
     <div id="shop-stage-pane" class="shop-stage-pane" aria-label="3D 试衣间旋转预览区">
       <div id="shop-preview-banner" class="shop-preview-banner hidden">
-        <span id="shop-preview-label">试穿预览中</span>
-        <button id="btn-shop-preview-clear" type="button" class="shop-preview-clear">还原穿搭</button>
+        <span id="shop-preview-label">试穿预览</span>
+        <button id="btn-shop-preview-clear" type="button" class="shop-preview-clear">还原</button>
       </div>
       <div class="shop-fitting-bar">
-        <span class="shop-fitting-hint">👆 拖拽 360° 查看奶娃穿搭</span>
+        <span class="shop-fitting-hint">360° 拖拽</span>
         <div class="shop-fitting-btns">
           <button type="button" class="shop-fit-btn" data-fit-view="front">正面</button>
-          <button type="button" class="shop-fit-btn" data-fit-view="back">背面金牌</button>
+          <button type="button" class="shop-fit-btn" data-fit-view="back">背面</button>
           <button type="button" class="shop-fit-btn" data-fit-view="wave">挥手</button>
-          <button type="button" id="btn-shop-stage-back" class="shop-fit-btn shop-fit-back">返回商店</button>
+          <button type="button" id="btn-shop-stage-back" class="shop-fit-btn shop-fit-back">返回</button>
         </div>
       </div>
     </div>
@@ -255,11 +274,11 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
-<script src="models.js?v=20261203"></script>
-<script src="home-stage.js?v=20261203"></script>
-<script src="audio.js?v=20261128"></script>
-<script src="achievements.js?v=20261203"></script>
-<script src="shop.js?v=20261203"></script>
-<script src="boot.js?v=20261203"></script>
+<script src="models.js?v=20261228"></script>
+<script src="home-stage.js?v=20261228"></script>
+<script src="audio.js?v=20261228"></script>
+<script src="achievements.js?v=20261228"></script>
+<script src="shop.js?v=20261228"></script>
+<script src="boot.js?v=20261228"></script>
 </body>
 </html>
