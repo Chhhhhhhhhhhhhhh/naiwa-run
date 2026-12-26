@@ -402,6 +402,7 @@ function createSmokeHarness(win) {
 
   harness.run = async () => {
     try {
+      try { if (win && !win.isDestroyed()) { win.show(); win.moveTop(); } } catch {}
       const readyDeadline = Date.now() + SMOKE_READY_TIMEOUT_MS;
       let ready = false;
       while (Date.now() < readyDeadline) {
@@ -567,6 +568,8 @@ async function bootstrap() {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      // 游戏窗口即使被其他窗口遮挡也要继续跑加载预热与主循环（Chromium 默认会节流 rAF 导致卡在 0%）
+      backgroundThrottling: false,
     },
   });
 

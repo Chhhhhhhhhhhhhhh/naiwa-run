@@ -16,8 +16,11 @@ function runSmoke(exePath, label) {
   const smokeJson = path.join(outDir, `${label}.json`);
   if (fs.existsSync(smokeJson)) fs.rmSync(smokeJson);
   return new Promise((resolve, reject) => {
+    const childEnv = { ...process.env, NAIWA_SMOKE_OUT: smokeJson };
+    // 宿主若是 Electron 应用（如某些 Agent 宿主）会继承 ELECTRON_RUN_AS_NODE=1，必须清除，否则打包的 Electron 会以纯 Node 模式秒退
+    delete childEnv.ELECTRON_RUN_AS_NODE;
     const child = spawn(exePath, [], {
-      env: { ...process.env, NAIWA_SMOKE_OUT: smokeJson },
+      env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: false,
     });

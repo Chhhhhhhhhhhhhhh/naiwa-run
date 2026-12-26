@@ -10,6 +10,16 @@ export const MOBILE_ROOT_FILES = [
   'version.json',
 ];
 
+function copyDirManual(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, ent.name);
+    const d = path.join(destDir, ent.name);
+    if (ent.isDirectory()) copyDirManual(s, d);
+    else if (ent.isFile()) fs.copyFileSync(s, d);
+  }
+}
+
 export function copyWebAssetsToMobileDist(repoRoot) {
   const srcRoot = path.resolve(repoRoot);
   const destDir = path.join(srcRoot, 'mobile-dist');
@@ -22,7 +32,10 @@ export function copyWebAssetsToMobileDist(repoRoot) {
   for (const dir of ['vendor', 'assets']) {
     const src = path.join(srcRoot, dir);
     if (!fs.existsSync(src)) throw new Error(`缺少移动端资源目录: ${dir}`);
-    fs.cpSync(src, path.join(destDir, dir), { recursive: true, force: true });
+    const dst = path.join(destDir, dir);
+    // 注意：Node 24 on Windows 下 fs.cpSync 递归复制大资源目录可能原生崩溃，这里用逐文件复制更稳
+    fs.rmSync(dst, { recursive: true, force: true });
+    copyDirManual(src, dst);
   }
   return destDir;
 }
