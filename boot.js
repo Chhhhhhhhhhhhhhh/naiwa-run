@@ -1,4 +1,6 @@
 (() => {
+  const fontLink = document.getElementById('font-zcool');
+  if (fontLink) fontLink.media = 'all';
   const button = document.getElementById('btn-start');
   const label = document.getElementById('start-label');
   let startRequested = false;
@@ -27,7 +29,7 @@
   window.addEventListener('keydown', startFromKeyboard);
   const preloadGame = document.querySelector('link[rel="preload"][href^="game.js"]');
   const game = document.createElement('script');
-  game.src = preloadGame?.getAttribute('href') || 'game.js?v=20261228';
+  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.7.0';
   function handoff() {
     button.removeEventListener('click', requestStart);
     window.removeEventListener('keydown', startFromKeyboard);

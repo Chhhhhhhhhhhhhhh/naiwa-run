@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' blob: data: https://raw.githubusercontent.com https://waitaoxiao985.github.io https://chhhhhhhhhhhhhhh.github.io https://api.github.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#173632">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -9,10 +10,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>奶娃快跑 · 热梗跑酷</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='88'%3E%F0%9F%8D%BC%3C/text%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="style.css?v=20261228">
-<link rel="preload" href="game.js?v=20261228" as="script">
+<link id="font-zcool" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" media="print">
+<link rel="stylesheet" href="style.css?v=1.7.0">
+<link rel="preload" href="game.js?v=1.7.0" as="script">
 </head>
 <body>
 <div id="stage">
@@ -32,8 +32,11 @@
         <span class="combo-mult" id="combo-mult">×1</span>
         <span class="combo-side"><strong id="combo-count">0 连击</strong><i class="combo-track"><b id="combo-fill"></b></i></span>
       </div>
+      <div id="blessing-strip" class="blessing-strip hidden" aria-label="本局祝福与羁绊"></div>
+      <div id="ghost-hud" class="ghost-hud hidden" aria-live="off">👻 <span id="ghost-hud-text">影子 --</span></div>
     </div>
     <div id="challenge-hud" class="hud-challenge hidden"><span id="challenge-text"></span></div>
+    <div id="ward-hud" class="ward-hud hidden" title="护奶金光可抵挡一次碰撞"></div>
     <div class="hud-right">
       <div class="volume-widget" data-volume-widget>
         <button id="btn-mute" type="button" class="icon-btn volume-trigger" aria-label="调节音量" aria-expanded="false" title="调节音量 (M 静音)">🔊</button>
@@ -45,6 +48,31 @@
       </div>
       <button id="btn-pause" class="icon-btn" title="暂停 (P)">⏸</button>
     </div>
+
+    <div id="event-banner" class="event-banner hidden" role="status" aria-live="polite" data-event="">
+      <span id="event-banner-icon" class="event-banner-icon" aria-hidden="true">📦</span>
+      <div class="event-banner-body">
+        <strong id="event-banner-title">街道异变</strong>
+        <small id="event-banner-desc"></small>
+      </div>
+      <i class="event-banner-track"><b id="event-banner-fill"></b></i>
+    </div>
+
+    <div id="quiz-card" class="quiz-card hidden" role="status" aria-live="polite" data-kind="">
+      <span class="quiz-tag">🙋 豆包老师查岗</span>
+      <strong id="quiz-title">跳起来！</strong>
+      <span id="quiz-sub">限时 2.4 秒</span>
+      <i class="quiz-track"><b id="quiz-fill"></b></i>
+    </div>
+
+    <button id="btn-skill" class="skill-fab hidden" type="button" aria-label="释放主动技能 (快捷键 E)" title="主动技能 (E)">
+      <svg viewBox="0 0 64 64" class="skill-fab-ring" aria-hidden="true">
+        <circle class="skill-fab-bg" cx="32" cy="32" r="27"></circle>
+        <circle id="skill-fab-circle" class="skill-fab-fg" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="169.65"></circle>
+      </svg>
+      <span id="skill-fab-icon" class="skill-fab-icon" aria-hidden="true">🧨</span>
+      <small id="skill-fab-pct" class="skill-fab-pct">0%</small>
+    </button>
   </div>
 
   <div id="menu" class="overlay">
@@ -58,6 +86,15 @@
     </div>
     <div class="home-panel">
       <h1 class="game-title">奶娃快跑</h1>
+      <div class="mode-switch" id="mode-switch" role="group" aria-label="选择游戏模式">
+        <button type="button" class="mode-btn is-active" data-mode="director" aria-pressed="true">🎬 导演狂欢</button>
+        <button type="button" class="mode-btn" data-mode="classic" aria-pressed="false">🏃 经典狂奔</button>
+      </div>
+      <div class="skill-picker" id="skill-picker" role="group" aria-label="导演主动技能">
+        <button type="button" class="skill-chip is-active" data-skill="shockwave" aria-pressed="true" title="显眼包冲击：清场前方障碍并甩掉老师">🧨 显眼包</button>
+        <button type="button" class="skill-chip" data-skill="timewarp" aria-pressed="false" title="班主任慢放：5秒慢动作+大范围磁吸">⏱️ 慢放</button>
+        <button type="button" class="skill-chip" data-skill="guardian" aria-pressed="false" title="奶霸护体：+2光盾+6秒强磁吸">🛡️ 护体</button>
+      </div>
       <div class="home-actions">
         <button id="btn-start" class="home-start"><span id="start-label">开跑</span><span class="start-arrow" aria-hidden="true">→</span></button>
         <div class="best-line"><small>最佳</small><strong><span id="best-menu">0</span><small>米</small></strong></div>
@@ -71,8 +108,12 @@
         <button id="btn-ach-menu" type="button" class="ach-entry-btn" aria-label="打开成就图鉴">
           <span class="ach-entry-trophy" aria-hidden="true">🏆</span>
           <span class="ach-entry-text"><strong>成就图鉴</strong></span>
-          <span class="ach-entry-count" id="ach-menu-count">0/50</span>
+          <span class="ach-entry-count" id="ach-menu-count">0/60</span>
         </button>
+      </div>
+      <div class="home-utility-row">
+        <button id="btn-daily" type="button" class="utility-pill-btn" aria-label="打开今日导演单">📋 导演单 <span id="daily-menu-count">0/3</span></button>
+        <button id="btn-settings-menu" type="button" class="utility-pill-btn" aria-label="打开设置与存档迁移">⚙️ 设置 / 存档</button>
       </div>
       <div id="challenge-menu-tag" class="challenge-menu-tag hidden"></div>
       <div class="loading-panel">
@@ -88,9 +129,13 @@
         <div class="howto-item"><kbd class="key desktop-key">←→</kbd><span class="key touch-key">左右滑</span><span>换道</span></div>
         <div class="howto-item"><kbd class="key desktop-key">↑</kbd><span class="key touch-key">上滑</span><span>跳</span></div>
         <div class="howto-item"><kbd class="key desktop-key">↓</kbd><span class="key touch-key">下滑</span><span>滑</span></div>
+        <div class="howto-item howto-desktop-only"><kbd class="key desktop-key">E</kbd><span>技能</span></div>
         <div class="howto-item howto-desktop-only"><kbd class="key desktop-key">P</kbd><span>暂停</span></div>
       </div>
     </div>
+    <button id="btn-version-update" class="version-pill-btn" type="button" aria-label="版本信息，点击检查更新" title="点击检查更新">
+      <span class="version-dot" aria-hidden="true"></span><span id="update-version-label">v1.7.0</span>
+    </button>
   </div>
 
   <div id="intro" class="hidden" aria-live="polite">
@@ -122,9 +167,11 @@
       <span class="pause-volume-label">画质</span>
       <button id="btn-gfx-toggle" type="button" class="gfx-toggle-btn">✨ 高画质</button>
     </div>
+    <div id="pause-build-info" class="pause-build-info"></div>
     <div class="over-btns">
       <button id="btn-resume" class="big-btn">继续</button>
-      <button id="btn-ach-pause" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-pause-count">0/50</span></button>
+      <button id="btn-ach-pause" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-pause-count">0/60</span></button>
+      <button id="btn-settings-pause" type="button" class="big-btn ghost-btn">⚙️ 设置</button>
       <button id="btn-pause-menu" class="big-btn ghost-btn">返回首页</button>
     </div>
   </div>
@@ -144,6 +191,7 @@
       <span>⚡ 擦身 <b id="final-nearmiss">0</b></span>
       <span>💥 肘飞 <b id="final-elbows">0</b></span>
     </div>
+    <div id="over-director-recap" class="over-director-recap hidden"></div>
     <p id="challenge-result" class="challenge-result hidden"></p>
     <div id="over-ach-strip" class="over-ach-strip hidden" aria-label="本局新解锁成就">
       <div class="over-ach-head">🏆 本局新成就</div>
@@ -151,13 +199,104 @@
     </div>
     <div class="over-btns">
       <button id="btn-restart" class="big-btn">再来一局</button>
-      <button id="btn-ach-over" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-over-count">0/50</span></button>
+      <button id="btn-ach-over" type="button" class="big-btn ghost-btn ach-inline-btn">🏆 成就 <span class="ach-pill-num" id="ach-over-count">0/60</span></button>
       <button id="btn-menu" class="big-btn ghost-btn">首页</button>
     </div>
     <div class="over-share-row">
       <button id="btn-share-poster" type="button" class="big-btn ghost-btn share-btn">📸 晒成绩海报</button>
       <button id="btn-challenge-seed" type="button" class="big-btn ghost-btn share-btn">⚔️ 发路线挑战</button>
     </div>
+  </div>
+
+  <!-- 导演模式：祝福三选一冻结弹层 -->
+  <div id="draft-overlay" class="draft-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+    <div class="draft-board">
+      <div class="draft-kicker">🎬 导演选择时刻 · 里程碑补给</div>
+      <h2 id="draft-title" class="draft-title">选一张梗祝福，继续狂奔</h2>
+      <p class="draft-sub">按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 快速选择 · 选择期间赛道完全冻结</p>
+      <div id="draft-cards" class="draft-cards" role="group" aria-label="可选祝福卡牌"></div>
+      <div id="draft-fusions-bar" class="draft-fusions-bar"></div>
+    </div>
+  </div>
+
+  <!-- 今日导演单 -->
+  <div id="daily-modal" class="naiwa-modal hidden" role="dialog" aria-modal="true" aria-labelledby="daily-modal-title">
+    <div class="naiwa-dialog">
+      <div class="naiwa-dialog-head">
+        <h3 id="daily-modal-title">📋 今日导演单</h3>
+        <button id="btn-daily-close" type="button" class="icon-btn" aria-label="关闭今日导演单" title="关闭 (Esc)">✕</button>
+      </div>
+      <p class="naiwa-dialog-tip">每天 0 点（本地时间）刷新 · 达成瞬间自动把奶瓶奖励发进商店钱包</p>
+      <div id="daily-task-list" class="daily-task-list"></div>
+    </div>
+  </div>
+
+  <!-- 设置与存档迁移 -->
+  <div id="settings-modal" class="naiwa-modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="naiwa-dialog settings-dialog">
+      <div class="naiwa-dialog-head">
+        <h3 id="settings-modal-title">⚙️ 设置与存档</h3>
+        <button id="btn-settings-close" type="button" class="icon-btn" aria-label="关闭设置" title="关闭 (Esc)">✕</button>
+      </div>
+      <div class="settings-scroll">
+        <section class="settings-section" aria-label="体验设置">
+          <label class="setting-row"><span><strong>影子奶娃竞速</strong><small>与自己各模式最佳成绩的影子同屏比拼</small></span><input type="checkbox" id="chk-setting-ghost" checked></label>
+          <label class="setting-row"><span><strong>减少动态效果</strong><small>降低震屏、闪光与粒子强度（适合易晕玩家）</small></span><input type="checkbox" id="chk-setting-motion"></label>
+          <label class="setting-row"><span><strong>高对比预警</strong><small>危险预警加粗符号与边框，色弱更友好</small></span><input type="checkbox" id="chk-setting-contrast"></label>
+          <label class="setting-row"><span><strong>触觉震动</strong><small>支持设备碰撞与技能震动反馈</small></span><input type="checkbox" id="chk-setting-haptics" checked></label>
+          <label class="setting-row"><span><strong>自动画质调节</strong><small>帧率偏低时自动降低内部分辨率保流畅</small></span><input type="checkbox" id="chk-setting-autoquality" checked></label>
+          <div class="settings-action-row">
+            <button id="btn-settings-update" type="button" class="mini-btn">🔄 检查游戏更新</button>
+          </div>
+        </section>
+        <section class="settings-section" aria-label="存档备份与跨端迁移">
+          <h4 class="settings-subtitle">💾 存档备份与跨端迁移</h4>
+          <p class="settings-note">包含奶瓶商店、装扮、60 项成就、最佳纪录、影子与任务进度。把网页进度搬到电脑/手机安装版，先用存档码导出。</p>
+          <div class="settings-action-row">
+            <button id="btn-save-copy" type="button" class="mini-btn">📋 复制存档码</button>
+            <button id="btn-save-export" type="button" class="mini-btn">⬇️ 下载存档文件</button>
+          </div>
+          <label class="save-import-label" for="save-import-input">粘贴存档码恢复进度</label>
+          <textarea id="save-import-input" class="save-import-input" rows="3" placeholder="NW2.... 粘贴完整存档码后点击下方按钮（会先自动备份当前存档）" spellcheck="false"></textarea>
+          <div class="settings-action-row">
+            <button id="btn-save-import-code" type="button" class="mini-btn warn-mini-btn">校验并恢复</button>
+            <button id="btn-save-import-file" type="button" class="mini-btn">📂 选择存档文件</button>
+            <button id="btn-save-undo" type="button" class="mini-btn" disabled>↩ 撤销上次导入</button>
+            <input id="save-file-input" type="file" accept=".txt,.naiwa,.json" class="hidden" aria-label="选择存档文件">
+          </div>
+          <p id="save-migrate-status" class="save-migrate-status" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 多端自动更新弹窗 -->
+  <div id="update-modal" class="naiwa-modal hidden" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+    <div class="naiwa-dialog update-dialog">
+      <div class="naiwa-dialog-head">
+        <h3 id="update-modal-title">🔄 版本与自动更新</h3>
+        <button id="update-modal-close" type="button" class="icon-btn" aria-label="关闭更新窗口" title="关闭 (Esc)">✕</button>
+      </div>
+      <p id="update-version-row" class="update-version-row">当前版本</p>
+      <p id="update-status-text" class="update-status-text" role="status" aria-live="polite"></p>
+      <div id="update-progress-wrap" class="update-progress-wrap hidden">
+        <i class="update-progress-track"><b id="update-progress-bar"></b></i>
+        <span id="update-progress-text" class="update-progress-text"></span>
+      </div>
+      <ul id="update-notes-list" class="update-notes-list"></ul>
+      <div id="update-auto-row" class="update-auto-row hidden">
+        <label><input type="checkbox" id="chk-auto-update" checked> 检测到新版本时自动在后台下载</label>
+      </div>
+      <div class="update-btns">
+        <button id="btn-update-primary" type="button" class="big-btn">检查更新</button>
+        <button id="btn-update-secondary" type="button" class="big-btn ghost-btn">前往官网下载</button>
+      </div>
+      <button id="btn-update-cancel" type="button" class="mini-btn update-cancel-btn hidden">取消下载</button>
+    </div>
+  </div>
+
+  <div id="update-capsule" class="update-capsule hidden" role="status" aria-live="polite" title="点击查看详情">
+    <span id="update-capsule-text"></span>
   </div>
 
   <div id="poster-modal" class="poster-modal hidden" role="dialog" aria-modal="true" aria-labelledby="poster-title">
@@ -274,11 +413,18 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
-<script src="models.js?v=20261228"></script>
-<script src="home-stage.js?v=20261228"></script>
-<script src="audio.js?v=20261228"></script>
-<script src="achievements.js?v=20261228"></script>
-<script src="shop.js?v=20261228"></script>
-<script src="boot.js?v=20261228"></script>
+<script src="save-system.js?v=1.7.0"></script>
+<script src="version.js?v=1.7.0"></script>
+<script src="models.js?v=1.7.0"></script>
+<script src="home-stage.js?v=1.7.0"></script>
+<script src="audio.js?v=1.7.0"></script>
+<script src="achievements.js?v=1.7.0"></script>
+<script src="shop.js?v=1.7.0"></script>
+<script src="director-core.js?v=1.7.0"></script>
+<script src="track-safety.js?v=1.7.0"></script>
+<script src="platform.js?v=1.7.0"></script>
+<script src="director.js?v=1.7.0"></script>
+<script src="boot.js?v=1.7.0"></script>
+<script src="update-client.js?v=1.7.0"></script>
 </body>
 </html>
