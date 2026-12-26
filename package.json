@@ -1,0 +1,95 @@
+{
+  "name": "naiwa-run",
+  "version": "1.7.0",
+  "private": true,
+  "description": "奶娃快跑 · 导演狂欢 3D 热梗跑酷（网页 / Windows / Android）",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs tests/desktop/*.test.mjs",
+    "sync:version": "node scripts/sync-version.mjs",
+    "build:win": "electron-builder --win nsis --x64 --publish never",
+    "cap:sync": "node scripts/sync-mobile.mjs",
+    "setup:android-local": "node scripts/setup-local-android.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/cli": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.66.1",
+    "qrcode": "1.5.4"
+  },
+  "build": {
+    "appId": "com.naiwa.run",
+    "productName": "奶娃快跑",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "artifactName": "NaiwaRun-Setup.${ext}",
+    "files": [
+      "index.html",
+      "style.css",
+      "boot.js",
+      "game.js",
+      "models.js",
+      "home-stage.js",
+      "audio.js",
+      "achievements.js",
+      "shop.js",
+      "director-core.js",
+      "track-safety.js",
+      "save-system.js",
+      "version.js",
+      "platform.js",
+      "director.js",
+      "update-client.js",
+      "version.json",
+      "vendor/**",
+      "assets/**",
+      "package.json",
+      "!website/**",
+      "!android/**",
+      "!tools/**",
+      "!tests/**",
+      "!docs/**",
+      "!screenshots/**",
+      "!mobile-dist/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "奶娃快跑",
+      "uninstallDisplayName": "奶娃快跑",
+      "installerIcon": "desktop/icon.ico",
+      "uninstallerIcon": "desktop/icon.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Chhhhhhhhhhhhhhh",
+        "repo": "naiwa-run"
+      }
+    ]
+  }
+}

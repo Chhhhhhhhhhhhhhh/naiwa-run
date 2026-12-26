@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="8" y="8" width="1008" height="1008" rx="226" fill="#173632" stroke="#0E2522" stroke-width="14"/>
+  <rect x="44" y="44" width="936" height="936" rx="192" fill="none" stroke="#2D615A" stroke-width="8"/>
+  <polygon points="110,770 320,770 300,804 90,804" fill="#5EC8F2"/>
+  <polygon points="110,822 270,822 250,856 90,856" fill="#FFF4D8"/>
+  <polygon points="914,770 704,770 724,804 934,804" fill="#5EC8F2"/>
+  <polygon points="914,822 754,822 774,856 934,856" fill="#FFF4D8"/>
+  <g stroke="#102724" stroke-width="10" stroke-linejoin="round">
+    <polygon points="285,410 195,450 195,495 285,455" fill="#FFF4D8"/>
+    <polygon points="217,432 127,472 127,517 217,477" fill="#5EC8F2"/>
+    <polygon points="149,454 59,494 59,539 149,499" fill="#FFCF3F"/>
+    <polygon points="739,410 829,450 829,495 739,455" fill="#FFF4D8"/>
+    <polygon points="807,432 897,472 897,517 807,477" fill="#5EC8F2"/>
+    <polygon points="875,454 965,494 965,539 875,499" fill="#FFCF3F"/>
+  </g>
+  <rect x="402" y="238" width="220" height="127" rx="30" fill="#FFF3D6" stroke="#102724" stroke-width="22"/>
+  <rect x="380" y="178" width="264" height="94" rx="30" fill="#FFF4D8" stroke="#102724" stroke-width="22"/>
+  <rect x="405" y="214" width="214" height="24" rx="8" fill="#FF6B4A"/>
+  <rect x="324" y="326" width="376" height="520" rx="118" fill="#FFCF3F" stroke="#102724" stroke-width="24"/>
+  <rect x="366" y="372" width="28" height="404" rx="14" fill="#FFE89B"/>
+  <rect x="342" y="512" width="340" height="164" rx="34" fill="#FFF4D8" stroke="#102724" stroke-width="18"/>
+  <polygon points="542,520 462,602 520,602 494,666 586,580 526,580 554,520" fill="#FF6B4A" stroke="#102724" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="448" cy="432" r="22" fill="#173632"/><circle cx="441" cy="423" r="7" fill="#FFF"/>
+  <circle cx="576" cy="432" r="22" fill="#173632"/><circle cx="569" cy="423" r="7" fill="#FFF"/>
+  <path d="M478 458 A34 25 0 0 0 546 458" fill="none" stroke="#173632" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="840" cy="196" r="72" fill="#FF6B4A" stroke="#102724" stroke-width="14"/>
+  <polygon points="840,150 854,186 894,188 862,212 874,248 840,226 806,248 818,212 786,188 826,186" fill="#FFF4D8" stroke="#102724" stroke-width="6" stroke-linejoin="round"/>
+</svg>

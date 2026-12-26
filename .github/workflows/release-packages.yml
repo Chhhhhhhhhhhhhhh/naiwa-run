@@ -1,0 +1,215 @@
+name: Build & Publish Packages (Windows + Android)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build (e.g. v1.7.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: naiwa-packages-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  verify:
+    name: Unit, Syntax, Browser & Site Tests
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Sync & verify version files for tag
+        run: |
+          node scripts/sync-version.mjs --tag "$RELEASE_TAG"
+          node scripts/sync-version.mjs --tag "$RELEASE_TAG" --check
+      - name: Syntax check all JS
+        shell: bash
+        run: |
+          set -e
+          for f in *.js; do node --check "$f"; done
+          for f in desktop/*.cjs scripts/*.mjs tests/*.mjs tests/desktop/*.mjs tests/browser/*.mjs packaging/official-scripts/*.mjs website/*.js mobile-plugin/*.mjs; do
+            if [ -f "$f" ]; then node --check "$f"; fi
+          done
+      - name: Node unit & contract tests
+        run: |
+          node --test tests/*.test.mjs tests/desktop/*.test.mjs
+          node mobile-plugin/test-contract.mjs
+          node --test website/tests/site-smoke.mjs
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Playwright browser suites
+        run: node scripts/run-browser-tests.mjs
+
+  build-windows:
+    name: Build & Smoke Windows NSIS
+    runs-on: windows-latest
+    needs: verify
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies & sync version
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/sync-version.mjs --tag "$RELEASE_TAG"
+      - name: Build NSIS installer (unpublished until atomic publish job)
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Smoke test unpacked + NSIS silent-installed app
+        run: node tests/desktop-packaged-smoke.mjs
+      - name: Upload Windows package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-package
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist-desktop/NaiwaRun-Setup.exe
+            dist-desktop/NaiwaRun-Setup.exe.blockmap
+            dist-desktop/latest.yml
+            .tmp/desktop-smoke/*.png
+
+  build-android:
+    name: Build & Emulator-Smoke Signed APK
+    runs-on: ubuntu-latest
+    needs: verify
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      NAIWA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      NAIWA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      NAIWA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install npm & Pillow
+        run: |
+          npm ci --no-audit --no-fund
+          python -m pip install --quiet pillow
+      - name: Decode release keystore & sync version
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "Missing ANDROID_KEYSTORE_BASE64 secret" >&2; exit 1; fi
+          echo "$KS_B64" | base64 --decode > "$RUNNER_TEMP/naiwa-release.jks"
+          echo "NAIWA_KEYSTORE_FILE=$RUNNER_TEMP/naiwa-release.jks" >> "$GITHUB_ENV"
+          node scripts/sync-version.mjs --tag "$RELEASE_TAG"
+      - name: Sync Capacitor web assets & native patches
+        run: |
+          node scripts/sync-mobile.mjs
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          chmod +x android/gradlew
+      - name: Install Android SDK 37 platform & build-tools
+        run: |
+          set -e
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -1)
+          fi
+          yes | "$SDKM" --licenses >/dev/null || true
+          LIST=$("$SDKM" --list || true)
+          PLAT=$(echo "$LIST" | grep -oE 'platforms;android-37\.[0-9]+' | sort -u -V | head -1)
+          PLAT=${PLAT:-platforms;android-37.0}
+          BT=$(echo "$LIST" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | grep -vE 'rc|beta' | sort -u -V | tail -1)
+          BT=${BT:-build-tools;37.0.0}
+          echo "Installing $PLAT and $BT"
+          yes | "$SDKM" platform-tools "$PLAT" "$BT" >/dev/null
+      - name: Assemble signed Release APK & verify package/cert/version
+        run: |
+          set -e
+          (cd android && ./gradlew assembleRelease --no-daemon --stacktrace)
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk artifacts/NaiwaRun.apk
+          node scripts/verify-android-artifact.mjs artifacts/NaiwaRun.apk
+      - name: Build temporary versionCode+1 same-key APK for overwrite test (NOT released)
+        run: |
+          set -e
+          NAIWA_TEST_VERSION_CODE_OFFSET=1 node scripts/sync-mobile.mjs --skip-cap-sync
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/naiwa-vc-plus1-test.apk"
+          node scripts/sync-mobile.mjs --skip-cap-sync
+      - name: Emulator smoke & same-signature overwrite install test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 3072M
+          heap-size: 512m
+          disable-animations: true
+          script: bash tests/android-emulator-smoke.sh "$GITHUB_WORKSPACE/artifacts/NaiwaRun.apk" "$RUNNER_TEMP/naiwa-vc-plus1-test.apk"
+      - name: Upload Android package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-package
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            artifacts/NaiwaRun.apk
+            artifacts/package-info.json
+            artifacts/signing-cert.txt
+            artifacts/android-gameplay.png
+            artifacts/android-after-overwrite.png
+
+  publish:
+    name: Atomic Draft Verify, Upload, Publish & release-meta
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-android]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download Windows & Android package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-package'
+          merge-multiple: true
+          path: dist-all
+      - name: Verify downloaded package files exist
+        run: ls -la dist-all
+      - name: Upload to draft, verify, atomically publish & write release-meta
+        run: node scripts/publish-release-pipeline.mjs --tag "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}" --dir dist-all

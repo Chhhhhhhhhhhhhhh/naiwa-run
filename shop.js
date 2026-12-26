@@ -225,7 +225,12 @@ const ShopSys = (() => {
     }
   }
 
+  let saveTimer = null;
+  let saveDirty = false;
+
   function saveData(target = data) {
+    saveDirty = false;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     safeStorage.set(STORAGE_KEY, JSON.stringify({
       version: STORAGE_VERSION,
       bottles: target.bottles,
@@ -238,6 +243,25 @@ const ShopSys = (() => {
       unlockedSkins: target.unlockedSkins,
       equippedSkins: target.equippedSkins,
     }));
+  }
+
+  // 与成就系统一致的合并空闲写盘：奶瓶雨/磁吸连续拾取不再每颗同步 localStorage 阻塞主线程
+  function scheduleSave() {
+    saveDirty = true;
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (!saveDirty) return;
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => { if (saveDirty) saveData(); }, { timeout: 400 });
+      } else {
+        saveData();
+      }
+    }, 150);
+  }
+
+  function flushSave() {
+    if (saveDirty || saveTimer) saveData();
   }
 
   let data = loadData();
@@ -426,7 +450,7 @@ const ShopSys = (() => {
       currentRunEarned += n;
       data.lastRunBottles = currentRunEarned;
     }
-    saveData();
+    scheduleSave();
     syncEntryBadges();
     if (modalOpen) {
       renderHeaderStats();
@@ -1062,6 +1086,8 @@ const ShopSys = (() => {
     } else {
       bindUI();
     }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+    window.addEventListener('pagehide', flushSave);
   }
 
   return {
@@ -1089,6 +1115,7 @@ const ShopSys = (() => {
     syncEntryBadges,
     getBottles: () => data.bottles,
     getState,
+    flushSave,
   };
 })();
 

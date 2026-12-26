@@ -4,6 +4,28 @@ dist/
 # local publishing descriptors
 *.site
 
+# dependencies & platform build outputs
+node_modules/
+mobile-dist/
+dist-desktop/
+dist-artifacts/
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
+local.properties
+
+# signing keys (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+keystore.properties.*
+
+# local toolchains / scratch
+.tmp/
+.superpowers/
+
 # OS noise
 .DS_Store
 Thumbs.db
