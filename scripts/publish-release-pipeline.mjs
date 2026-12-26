@@ -121,7 +121,9 @@ export async function publishReleasePipeline({ tag, artifactsDir }) {
   // Step 1: ensure draft exists
   const ensure = spawnSync(process.execPath, [path.resolve('scripts/ensure-draft-release.mjs'), '--tag', tag], { encoding: 'utf8', env: { ...process.env, GH_TOKEN: token } });
   if (ensure.status !== 0) throw new Error(`ensure-draft 失败: ${ensure.stderr}`);
-  const rel = await (await apiFetch('GET', `/repos/${FULL}/releases/tags/${tag}`, token)).json();
+  const relList = await (await apiFetch('GET', `/repos/${FULL}/releases?per_page=50`, token)).json();
+  const rel = Array.isArray(relList) ? relList.find(x => x.tag_name === tag) : null;
+  if (!rel) throw new Error(`找不到 ${tag} 对应的草稿 Release`);
   if (!rel.draft) throw new Error(`Release ${tag} 已公开，拒绝覆盖`);
 
   // Step 2: build manifest & SHA256SUMS locally

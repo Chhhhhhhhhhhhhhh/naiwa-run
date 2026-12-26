@@ -19,11 +19,17 @@ export function gh(args, { allowFail = false, input } = {}) {
   return { status: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
+export function findReleaseByTag(tag) {
+  // 注意：GitHub 的 /releases/tags/{tag} 对草稿返回 404，必须从列表里按 tag_name 找
+  const r = gh(['api', `repos/${REPO}/releases?per_page=50`]);
+  const list = JSON.parse(r.stdout || '[]');
+  return Array.isArray(list) ? (list.find(x => x.tag_name === tag) || null) : null;
+}
+
 export function ensureDraftRelease(tag, { notesFile } = {}) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`tag 格式非法: ${tag}`);
-  const existing = gh(['api', `repos/${REPO}/releases/tags/${tag}`], { allowFail: true });
-  if (existing.status === 0) {
-    const rel = JSON.parse(existing.stdout);
+  const rel = findReleaseByTag(tag);
+  if (rel) {
     if (!rel.draft) throw new Error(`Release ${tag} 已是公开正式版，拒绝覆盖（请使用新的 patch 版本）`);
     return { id: rel.id, created: false, draft: true };
   }
@@ -34,7 +40,8 @@ export function ensureDraftRelease(tag, { notesFile } = {}) {
     fs.writeFileSync(nf, `## 🎬 奶娃快跑 ${tag}\n\n- 导演狂欢全新玩法：6 种街道异变、祝福三选一与组合进化、3 种主动梗技能与最佳影子竞速。\n- 支持 Windows 安装包与 Android APK 自动更新。\n- 在线试玩：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n`, 'utf8');
   }
   gh(['release', 'create', tag, '--draft', '--title', `奶娃快跑 ${tag} · 导演狂欢与双端安装包`, '--notes-file', nf, '--repo', REPO]);
-  const after = JSON.parse(gh(['api', `repos/${REPO}/releases/tags/${tag}`]).stdout);
+  const after = findReleaseByTag(tag);
+  if (!after) throw new Error(`创建草稿后未能查到 ${tag} 的 Release`);
   return { id: after.id, created: true, draft: after.draft };
 }
 
