@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "sample": true,
+  "version": "1.7.0",
+  "versionCode": 1007000,
+  "tag": "v1.7.0",
+  "publishedAt": "2026-12-26T12:00:00.000Z",
+  "minSupportedVersion": "1.0.0",
+  "notes": [
+    "导演狂欢版：6 种街道异变、12 种祝福三选一与组合进化",
+    "3 主动梗技能、个人最佳影子竞速、每日导演单",
+    "经典模式与 ?seed 同种子挑战链接 100% 保留"
+  ],
+  "notesHtmlSafeText": "导演狂欢版：6 种街道异变、12 种祝福三选一与组合进化；3 主动梗技能、个人最佳影子竞速、每日导演单；经典模式与 ?seed 同种子挑战链接 100% 保留。",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.7.0",
+  "web": {
+    "version": "1.7.0",
+    "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
+  },
+  "windows": {
+    "fileName": "NaiwaRun-Setup.exe",
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun-Setup.exe",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "size": 98765432
+  },
+  "android": {
+    "fileName": "NaiwaRun.apk",
+    "versionCode": 1007000,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun.apk",
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "size": 23456789
+  }
+}

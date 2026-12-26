@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>404 · 跑出赛道了 — 奶娃快跑官网</title>
+  <meta name="robots" content="noindex, follow">
+  <meta name="theme-color" content="#173632">
+  <link rel="icon" type="image/svg+xml" href="https://waitaoxiao985.github.io/naiwa-run-official/assets/icon.svg">
+  <style>
+    :root {
+      --board: #173632;
+      --ink: #102724;
+      --cream: #FFF4D8;
+      --milk: #FFCF3F;
+      --coral: #FF6B4A;
+      --cyan: #5EC8F2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--board);
+      color: var(--cream);
+      font-family: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      overflow-x: hidden;
+    }
+    .card {
+      position: relative;
+      width: min(100%, 560px);
+      background: #1D4943;
+      border: 4px solid var(--ink);
+      border-radius: 22px;
+      box-shadow: 10px 10px 0 var(--ink);
+      padding: 32px 26px 30px;
+      text-align: center;
+    }
+    .sticker {
+      display: inline-block;
+      transform: rotate(-4deg);
+      background: var(--coral);
+      color: var(--ink);
+      font-weight: 900;
+      font-size: 15px;
+      padding: 6px 14px;
+      border: 3px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 4px 4px 0 var(--ink);
+      margin-bottom: 14px;
+    }
+    .num {
+      margin: 6px 0 4px;
+      font-size: clamp(84px, 24vw, 136px);
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: 4px;
+      color: var(--milk);
+      text-shadow: 5px 5px 0 var(--ink);
+    }
+    h1 { margin: 8px 0 10px; font-size: clamp(24px, 6vw, 32px); }
+    p { margin: 0 auto 18px; max-width: 420px; line-height: 1.7; color: #F5E9C8; font-size: 15px; }
+    .track {
+      width: 100%;
+      height: 54px;
+      margin: 6px 0 20px;
+      display: block;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 54px;
+      padding: 12px 14px;
+      border: 3px solid var(--ink);
+      border-radius: 14px;
+      box-shadow: 5px 5px 0 var(--ink);
+      color: var(--ink);
+      font-weight: 900;
+      font-size: 17px;
+      text-decoration: none;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--ink); }
+    .btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+    .btn-milk { background: var(--milk); }
+    .btn-cyan { background: var(--cyan); }
+    .online {
+      display: inline-block;
+      margin-top: 20px;
+      color: var(--cyan);
+      font-weight: 700;
+      text-decoration: none;
+      font-size: 14px;
+    }
+    .online:hover { text-decoration: underline; }
+    @media (max-width: 420px) {
+      .actions { grid-template-columns: minmax(0, 1fr); }
+      .card { padding: 26px 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="sticker">404 · 镜头跑偏了</span>
+    <div class="num">404</div>
+    <h1>跑出赛道了！</h1>
+    <p>豆包老师都追不上这个地址。你可能点到了旧链接或拼错了网址，赶紧拐回放学路口吧。</p>
+
+    <svg class="track" viewBox="0 0 480 54" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="4" y1="10" x2="476" y2="10" stroke="#FFF4D8" stroke-opacity="0.4" stroke-width="3" stroke-dasharray="16 12" stroke-linecap="round"></line>
+      <path d="M4 30 C 120 30, 210 44, 300 24 S 420 8, 476 28" fill="none" stroke="#FFCF3F" stroke-width="4" stroke-dasharray="18 12" stroke-linecap="round"></path>
+      <line x1="4" y1="48" x2="476" y2="48" stroke="#5EC8F2" stroke-opacity="0.5" stroke-width="3" stroke-dasharray="16 12" stroke-linecap="round"></line>
+    </svg>
+
+    <div class="actions">
+      <a class="btn btn-milk" href="https://waitaoxiao985.github.io/naiwa-run-official/">返回官网首页</a>
+      <a class="btn btn-cyan" href="https://waitaoxiao985.github.io/naiwa-run-official/#download">下载游戏</a>
+    </div>
+    <a class="online" href="https://chhhhhhhhhhhhhhh.github.io/naiwa-run/">或者直接网页在线开玩 ↗</a>
+  </main>
+</body>
+</html>
