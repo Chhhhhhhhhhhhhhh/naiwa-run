@@ -9,6 +9,7 @@ node_modules/
 mobile-dist/
 dist-desktop/
 dist-artifacts/
+artifacts/
 android/.gradle/
 android/build/
 android/app/build/

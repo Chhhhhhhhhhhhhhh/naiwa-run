@@ -17,7 +17,7 @@
    - `git push origin main`（Pages 从 `main` 根目录自动部署）。
 6. **打 Tag 与发版**：
    - 创建并推送版本 tag：`git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`。
-   - 使用 `gh release create vX.Y.Z --title "奶娃快跑 vX.Y.Z · 简短亮点标题" --notes-file <notes文件>` 发布 GitHub Release，正文写清亮点、玩法变化、Bug 修复与试玩链接。
+   - 使用 `gh release create vX.Y.Z --draft --title "奶娃快跑 vX.Y.Z · 简短亮点标题" --notes-file <notes文件>` 先创建**草稿** Release（带安装包的版本）：推送 tag 会触发 `.github/workflows/release-packages.yml`，云端构建 Windows/Android 安装包并冒烟后，由 `scripts/publish-release-pipeline.mjs` 上传全部资产、校验 `latest.yml`/`update.json`，再**原子地把草稿转为正式 Release 并设为 latest**（避免构建期 `releases/latest/download/...` 与客户端自动更新 404），同时写入 `release-meta` 分支的静态更新元数据；纯网页改动无安装包时可直接 `gh release create` 正式发布。正文写清亮点、玩法变化、Bug 修复与试玩链接；安装包下载区块由 CI 自动追加。
 7. **确认线上生效**：
    - 推送后等待 GitHub Pages 构建完成（`gh api repos/Chhhhhhhhhhhhhhh/naiwa-run/pages/builds/latest --jq .status` 或轮询线上页面版本号），确认 `https://chhhhhhhhhhhhhhh.github.io/naiwa-run/` 已加载新版本资源。
 

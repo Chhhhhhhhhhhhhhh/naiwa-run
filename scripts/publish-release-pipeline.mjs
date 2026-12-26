@@ -38,7 +38,7 @@ async function uploadAssetViaRest(releaseId, filePath, token) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await fetch(uploadUrl, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'Content-Length': String(buf.length) },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
       body: buf,
     });
     if (r.ok) {

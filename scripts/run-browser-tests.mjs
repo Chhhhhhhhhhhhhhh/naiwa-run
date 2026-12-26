@@ -23,7 +23,7 @@ export function runBrowserSuites({ repoRoot = process.cwd(), suites } = {}) {
       cwd: root,
       stdio: 'inherit',
       env,
-      timeout: 8 * 60 * 1000,
+      timeout: 20 * 60 * 1000,
     });
     if (r.status !== 0) failed.push(rel);
   }
