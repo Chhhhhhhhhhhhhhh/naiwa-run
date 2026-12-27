@@ -9,7 +9,67 @@ const PERMISSIONS = [
   'android.permission.INTERNET',
   'android.permission.REQUEST_INSTALL_PACKAGES',
   'android.permission.VIBRATE',
+  'android.permission.ACCESS_NETWORK_STATE',
 ];
+
+const DEFAULT_STYLES_XML = [
+  '<?xml version="1.0" encoding="utf-8"?>',
+  '<resources>',
+  '',
+  '    <!-- Base application theme. -->',
+  '    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">',
+  '        <!-- Customize your theme here. -->',
+  '        <item name="colorPrimary">@color/colorPrimary</item>',
+  '        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>',
+  '        <item name="colorAccent">@color/colorAccent</item>',
+  '    </style>',
+  '',
+  '    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">',
+  '        <item name="windowActionBar">false</item>',
+  '        <item name="windowNoTitle">true</item>',
+  '        <item name="android:background">@null</item>',
+  '    </style>',
+  '',
+  '',
+  '    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">',
+  '        <item name="android:background">@drawable/splash</item>',
+  '    </style>',
+  '</resources>',
+  '',
+].join('\n');
+
+function patchStylesXml(rawXml) {
+  const source = rawXml == null || String(rawXml).trim() === '' ? DEFAULT_STYLES_XML : String(rawXml);
+  let xml = normalizeLf(source).replace(
+    /Theme\.AppCompat\.DayNight\.NoActionBar/g,
+    'Theme.AppCompat.NoActionBar',
+  );
+  const styleRe = /<style\b[^>]*\bname="(AppTheme(?:\.NoActionBar)?)"[^>]*>[\s\S]*?<\/style>/g;
+  return xml.replace(styleRe, (block) => {
+    const out = block.replace(
+      /(<style\b[^>]*\bparent\s*=\s*")[^"]*(")/,
+      '$1Theme.AppCompat.NoActionBar$2',
+    );
+    const closeIdx = out.lastIndexOf('</style>');
+    if (closeIdx < 0) return out;
+    const beforeClose = out.slice(0, closeIdx);
+    const body = beforeClose.replace(/\s+$/, '');
+    const closeIndentMatch = beforeClose.match(/\n([ \t]*)$/);
+    const closeIndent = closeIndentMatch ? closeIndentMatch[1] : '    ';
+    const itemIndentMatch = body.match(/\n([ \t]*)<item\b/);
+    const itemIndent = itemIndentMatch ? itemIndentMatch[1] : closeIndent + '    ';
+    const wantedAttrs = ['android:windowLightStatusBar', 'android:windowLightNavigationBar'];
+    let insertions = '';
+    for (const attr of wantedAttrs) {
+      const attrRe = new RegExp('<item\\b[^>]*\\bname="' + escapeRegExp(attr) + '"');
+      if (!attrRe.test(body)) {
+        insertions += `${itemIndent}<item name="${attr}">false</item>\n`;
+      }
+    }
+    if (!insertions) return out;
+    return `${body}\n${insertions}${closeIndent}</style>${out.slice(closeIdx + '</style>'.length)}`;
+  });
+}
 
 function writeIfChanged(filePath, content) {
   const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
@@ -375,6 +435,13 @@ export function applyAndroidPatches(options = {}) {
   const permLines = PERMISSIONS.map((p) => `${appIndent}<uses-permission android:name="${p}" />`).join('\n') + '\n';
   manifest = manifest.slice(0, appLineStart) + permLines + manifest.slice(appLineStart);
 
+  // Protect local save data from cloud/ADB backup (idempotent).
+  manifest = manifest.replace(/android:allowBackup\s*=\s*"[^"]*"/g, 'android:allowBackup="false"');
+  manifest = manifest.replace(/<application\b[^>]*>/, (openTag) => {
+    if (/android:allowBackup\s*=/.test(openTag)) return openTag;
+    return openTag.replace(/>$/, ' android:allowBackup="false">');
+  });
+
   const closeAppIdx = manifest.lastIndexOf('</application>');
   if (closeAppIdx === -1) throw new Error('Manifest </application> closing tag not found');
   const closeLineStart = manifest.lastIndexOf('\n', closeAppIdx - 1) + 1;
@@ -403,6 +470,11 @@ export function applyAndroidPatches(options = {}) {
   const gradleBase = gradle.replace(/\s*$/, '') + '\n\n';
   gradle = gradleBase + buildGradlePatchBlock({ versionCode, versionName, testVersionCodeOffset });
   writeIfChanged(gradlePath, gradle);
+
+  // 5b. res/values/styles.xml: fixed dark AppCompat theme + light bar icons (not day-dependent).
+  const stylesPath = path.join(androidDir, 'app/src/main/res/values/styles.xml');
+  const rawStyles = fs.existsSync(stylesPath) ? fs.readFileSync(stylesPath, 'utf8') : DEFAULT_STYLES_XML;
+  writeIfChanged(stylesPath, patchStylesXml(rawStyles));
 
   // 6. variables.gradle SDK levels & gradle.properties non-ASCII path allowance.
   const gradlePropertiesPath = path.join(androidDir, 'gradle.properties');

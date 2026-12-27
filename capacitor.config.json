@@ -5,5 +5,11 @@
   "backgroundColor": "#173632",
   "server": {
     "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "native"
+    }
   }
 }

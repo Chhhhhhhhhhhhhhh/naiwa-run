@@ -97,12 +97,12 @@
     return isAbsolute ? u.href : `${u.pathname}${u.search}${u.hash}`;
   }
 
-  function decideWebUpdate({ localVersion, remoteVersion, gameState, reloadedFor, currentUrl }) {
+  // Q9：永不未经玩家点击自动跳页。局内返回 defer，菜单返回 prompt（仅亮更新胶囊角标），手动点击 onPrimary 才跳转。
+  function decideWebUpdate({ localVersion, remoteVersion, gameState, currentUrl }) {
     if (!remoteVersion || compareSemver(remoteVersion, localVersion) <= 0) return { action: 'none' };
     const url = buildUpdateNavigationUrl(remoteVersion, currentUrl);
     if (gameState !== 'menu') return { action: 'defer', url };
-    if (reloadedFor === remoteVersion) return { action: 'prompt', url };
-    return { action: 'reload', url };
+    return { action: 'prompt', url };
   }
 
   /* ---------------- 运行时（仅浏览器环境初始化） ---------------- */
@@ -124,7 +124,7 @@
     const doc = document;
     const el = id => doc.getElementById(id);
     const plat = window.NaiwaPlatform?.kind ? window.NaiwaPlatform.kind() : (window.NaiwaDesktop ? 'desktop' : 'web');
-    const appInfo = { versionName: window.NAIWA_VERSION || '1.7.0', versionCode: window.NAIWA_VERSION_CODE || versionCodeFromSemver(window.NAIWA_VERSION || '1.7.0') };
+    const appInfo = { versionName: window.NAIWA_VERSION || '1.8.0', versionCode: window.NAIWA_VERSION_CODE || versionCodeFromSemver(window.NAIWA_VERSION || '1.8.0') };
 
     const state = {
       platform: plat,
@@ -204,8 +204,9 @@
             reloadedFor: safeStorageGet('session', 'naiwa-reloaded-for'),
             currentUrl: location.href,
           });
-          if (decision.action === 'defer') { showCapsule = true; capsuleLabel = `✨ v${state.remoteVersion} 已就绪 · 本局后更新`; }
+          if (decision.action === 'defer') { showCapsule = true; capsuleLabel = `✨ v${state.remoteVersion} 已就绪 · 本局后点此更新`; }
           else if (decision.action === 'prompt') { showCapsule = true; capsuleLabel = `✨ v${state.remoteVersion} 已就绪 · 点此更新`; }
+          else { showCapsule = false; capsuleLabel = ''; }
         } else if (plat === 'android') {
           showCapsule = true;
           capsuleLabel = state.androidStage === 'downloading' ? `⬇ 下载更新 ${state.progress}%` : `✨ 新版本 v${state.remoteVersion} 可用`;
@@ -266,7 +267,7 @@
         const st = state.androidStage;
         if (state.checking) { status = '正在检查新版本…'; showPrimary = false; }
         else if (st === 'downloading') {
-          status = `正在下载更新包（${state.progress}%）…请保持网络连接`;
+          status = `正在下载更新包（${state.progress}%）…支持断点续传${state.metered ? '（当前使用移动数据流量）' : ''}`;
           showPrimary = false; showProgress = true;
           if (cancelBtn) cancelBtn.classList.remove('hidden');
         } else if (st === 'verifying') {
@@ -279,7 +280,7 @@
           status = state.message || '已调起系统安装器，请在弹窗中确认安装。若未弹出，可点击下方重试。';
           pBtn = '再次调起安装器'; showSecondary = true;
         } else if (state.remoteVersion && state.lastResult?.manifest) {
-          status = `发现新版本 v${state.remoteVersion}（当前 v${state.currentVersion}）`;
+          status = `发现新版本 v${state.remoteVersion}（当前 v${state.currentVersion}）${state.metered ? ' · 当前为移动数据流量' : ''}`;
           pBtn = '立即下载并安装'; showSecondary = true;
         } else {
           status = status || `当前已是最新版本（v${state.currentVersion}）`;
@@ -289,7 +290,7 @@
         // Web
         if (state.checking) { status = '正在检查最新版本…'; showPrimary = false; }
         else if (state.remoteVersion) {
-          status = `线上最新版本为 v${state.remoteVersion}（当前 v${state.currentVersion}），游戏会在主页安全时机自动更新`;
+          status = `线上最新版本为 v${state.remoteVersion}（当前 v${state.currentVersion}），不会自动跳页打断你；点击下方按钮立即更新`;
           pBtn = '立即刷新到最新版'; showSecondary = true; secText = '前往官网';
         } else {
           status = status || `当前已是最新版本（v${state.currentVersion}）`;
@@ -365,6 +366,7 @@
 
     function onAndroidEvent(ev) {
       if (!ev || typeof ev.state !== 'string') return;
+      if (typeof ev.metered === 'boolean') state.metered = ev.metered;
       state.androidStage = ev.state === 'error' ? 'error' : ev.state;
       if (ev.state === 'downloading') {
         state.progress = Number(ev.percent) || 0;
@@ -447,22 +449,7 @@
     }
 
     function applyWebDecision() {
-      if (!state.remoteVersion) return;
-      const reloadedFor = safeStorageGet('session', 'naiwa-reloaded-for');
-      const decision = decideWebUpdate({
-        localVersion: state.currentVersion,
-        remoteVersion: state.remoteVersion,
-        gameState: getGameState(),
-        reloadedFor,
-        currentUrl: location.href,
-      });
-      if (decision.action === 'reload') {
-        safeStorageSet('session', 'naiwa-reloaded-for', state.remoteVersion);
-        if (!runtime?.suppressNavigation) {
-          location.assign(decision.url);
-          return;
-        }
-      }
+      // 只重绘更新提示 UI，绝不执行 location.assign 自动跳页
       render();
     }
 
@@ -470,7 +457,9 @@
     function closePanel() { state.panelOpen = false; render(); }
 
     async function onPrimary() {
-      if (state.checking) return;
+      // 网页端若远端新版已经就绪，玩家点击绝不被正在后台执行的 checkNow 静默吞掉
+      const webNewerReady = plat === 'web' && state.remoteVersion && compareSemver(state.remoteVersion, state.currentVersion) > 0;
+      if (state.checking && !webNewerReady) return;
       if (plat === 'desktop' && window.NaiwaDesktop) {
         const ds = state.desktopState?.state;
         if (ds === 'downloaded') { await window.NaiwaDesktop.quitAndInstall(); return; }
@@ -506,9 +495,10 @@
         await checkNow({ manual: true });
         return;
       }
-      // Web primary
-      if (state.remoteVersion) {
+      // Web primary（玩家明确点击且远端严格更新：先尽力保存进度，再携带版本参数跳转破缓存；绝不降级跳转）
+      if (state.remoteVersion && compareSemver(state.remoteVersion, state.currentVersion) > 0) {
         const url = buildUpdateNavigationUrl(state.remoteVersion, location.href);
+        try { window.ShopSys?.flushSave?.(); window.AchievementSys?.flushSave?.(); } catch (e) {}
         if (!runtime?.suppressNavigation) location.assign(url);
       } else await checkNow({ manual: true });
     }
@@ -576,18 +566,16 @@
           checkNow({ manual: false });
         }
       });
+      // 仅在游戏从对局回到菜单的瞬间刷新一次更新胶囊文案（不会跳页、不发额外网络请求）
+      let lastMenuPollState = getGameState();
       menuPollTimer = setInterval(() => {
-        if (plat === 'web' && state.remoteVersion && getGameState() === 'menu') {
-          const decision = decideWebUpdate({
-            localVersion: state.currentVersion,
-            remoteVersion: state.remoteVersion,
-            gameState: 'menu',
-            reloadedFor: safeStorageGet('session', 'naiwa-reloaded-for'),
-            currentUrl: location.href,
-          });
-          if (decision.action === 'reload' || decision.action === 'prompt') applyWebDecision();
+        if (plat !== 'web') return;
+        const gs = getGameState();
+        if (gs !== lastMenuPollState) {
+          lastMenuPollState = gs;
+          if (state.remoteVersion) applyWebDecision();
         }
-      }, 2500);
+      }, 1500);
       void nativeUnlisten; void desktopUnsub; void autoTimer; void menuPollTimer;
     }
 

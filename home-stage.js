@@ -161,6 +161,10 @@ const HomeStage = (() => {
       m.scale.set(1.15, 0.78, 0.92);
       g.add(m);
     }
+    if (Models.mergeGroupMeshesByMaterial) {
+      Models.mergeGroupMeshesByMaterial(g, { disposeSourceGeometry: true });
+      topMat.userData.sharedMaterial = true;
+    }
     g.scale.setScalar(scale);
     return g;
   }

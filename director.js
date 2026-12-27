@@ -104,6 +104,8 @@
   let lastStripKey = '';
   let lastBannerKey = '';
   let lastDailyBadgeKey = '';
+  let dailySaveTimer = null, dailySaveDirty = false, dailyFlushBound = false;
+  let reportedDistMetric = 0, reportedComboMetric = 0, lastComboReportAt = 0, lastQuizCacheKey = '__init__';
 
   /* ---------------- 工具 ---------------- */
   function levels() { return draftState.levels || {}; }
@@ -142,6 +144,7 @@
     draftQueue = 0; nextDraftMilestone = 800; draftCooldown = 0;
     luckyTimer = 0; smashCounter = 0; runPlayTime = 0; sampleAccum = 0; ghostSamples = [];
     ghostPassed = false; ghostWasBehind = false; lastDistMetric = 0; lastComboMetric = 0;
+    resetDailyMetricReporters();
     pendingActions = { jumped: false, slid: false, laneMoved: false };
     eventsSeen = []; skillUses = 0; quizFlashUntil = 0; quizFlashClass = '';
     timeWarpAudioOn = false; safeCall(host && host.audio && host.audio.setTimeWarp, false);
@@ -230,14 +233,19 @@
         else if (luckyTimer > blessingMods.luckyInterval + 3) luckyTimer = blessingMods.luckyInterval - 0.2;
       }
     }
-    // 每日指标：距离 / 最高连击
-    if (Math.floor(G.distance) > lastDistMetric) {
-      lastDistMetric = Math.floor(G.distance);
-      dailyMetric('run_distance', lastDistMetric);
+    // 每日指标：run_distance 与 max_combo 均为 max 聚合（见 director-core.js），批量上报与逐米上报结果完全一致。
+    // 每 20m / 10 连击或跨越目标值或 350ms 汇总一次，消除每秒 17–39 次的任务数组拷贝与同步写盘调用。
+    const distNow = Math.floor(G.distance);
+    if (distNow > lastDistMetric) {
+      lastDistMetric = distNow;
+      const crossDistTarget = daily && Array.isArray(daily.tasks) && daily.tasks.some(t => !t.completed && t.metric === 'run_distance' && reportedDistMetric < (Number(t.target) || 0) && lastDistMetric >= (Number(t.target) || 0));
+      if (lastDistMetric - reportedDistMetric >= 20 || crossDistTarget) flushDistanceComboMetrics(false);
     }
     if (G.combo > lastComboMetric) {
       lastComboMetric = G.combo;
-      dailyMetric('max_combo', lastComboMetric);
+      const crossComboTarget = daily && Array.isArray(daily.tasks) && daily.tasks.some(t => !t.completed && t.metric === 'max_combo' && reportedComboMetric < (Number(t.target) || 0) && lastComboMetric >= (Number(t.target) || 0));
+      const nowMs = performance.now();
+      if (lastComboMetric - reportedComboMetric >= 10 || crossComboTarget || nowMs - lastComboReportAt >= 350) flushDistanceComboMetrics(true, nowMs);
     }
     // 祝福三选一排队与弹出
     if (draftCooldown > 0) draftCooldown = Math.max(0, draftCooldown - dt);
@@ -759,23 +767,64 @@
     if (!saved || saved.date !== daily.date) storeSet(DAILY_KEY, JSON.stringify(daily));
     return daily;
   }
-  function saveDaily() { if (daily) storeSet(DAILY_KEY, JSON.stringify(daily)); }
+  function saveDaily() { if (daily) { dailySaveDirty = false; storeSet(DAILY_KEY, JSON.stringify(daily)); } }
+  function scheduleSaveDaily() {
+    dailySaveDirty = true;
+    if (dailySaveTimer) return;
+    dailySaveTimer = setTimeout(() => {
+      dailySaveTimer = null;
+      if (!dailySaveDirty) return;
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => { if (dailySaveDirty) saveDaily(); }, { timeout: 500 });
+      } else {
+        saveDaily();
+      }
+    }, 1200);
+  }
+  function flushDailySave() {
+    if (dailySaveTimer) { clearTimeout(dailySaveTimer); dailySaveTimer = null; }
+    if (dailySaveDirty || daily) {
+      if (dailySaveDirty) saveDaily();
+    }
+  }
+  function flushDistanceComboMetrics(comboOnly = false, nowMs = performance.now()) {
+    if (!daily) return;
+    if (!comboOnly && lastDistMetric > reportedDistMetric) {
+      const v = lastDistMetric; reportedDistMetric = v;
+      dailyMetric('run_distance', v);
+    }
+    if (lastComboMetric > reportedComboMetric) {
+      const v = lastComboMetric; reportedComboMetric = v;
+      lastComboReportAt = nowMs;
+      dailyMetric('max_combo', v);
+    }
+  }
+  function resetDailyMetricReporters() {
+    reportedDistMetric = 0; reportedComboMetric = 0; lastComboReportAt = performance.now();
+  }
+  function bindDailyFlush() {
+    if (dailyFlushBound || typeof window === 'undefined') return;
+    dailyFlushBound = true;
+    window.addEventListener('pagehide', () => { flushDistanceComboMetrics(); flushDailySave(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { flushDistanceComboMetrics(); flushDailySave(); } });
+  }
   function dailyMetric(metric, value) {
     if (!daily) return;
     const res = C.recordDailyMetric(daily, metric, value, currentMode);
     daily = res.state;
     if (res.newlyCompleted.length) {
-      saveDaily();
+      saveDaily(); // 仅真正达成奖励时立即落盘（低频事件）
       for (const c of res.newlyCompleted) {
         host.grantRunBottles(c.reward, { countAsPickup: false });
         host.popup(`📋 导演单达成 +${c.reward}🍼`, '#ffcf3f');
         safeCall(host.audio.achievement, 'rare', { withVoice: false });
       }
+      refreshDailyBadge();
+      if (dailyOpen) refreshDailyList();
     } else {
-      saveDaily();
+      // 未达成时只标脏并空闲合并写盘；角标数字仅由“已完成任务数”决定，进度增长不改角标，故不重刷 DOM
+      scheduleSaveDaily();
     }
-    refreshDailyBadge();
-    if (dailyOpen) refreshDailyList();
   }
   function refreshDailyBadge() {
     if (!el.dailyCount) return;
@@ -1067,6 +1116,10 @@
   function setQuizUI(state) {
     const card = el.quizCard;
     if (!card) return;
+    const pctText = state ? `${(Math.max(0, Math.min(1, Number(state.pct) || 0)) * 100).toFixed(1)}` : '';
+    const uiKey = state ? `${state.kind || ''}|${state.cls || ''}|${state.flash ? 1 : 0}|${pctText}` : '__none__';
+    if (uiKey === lastQuizCacheKey) return;
+    lastQuizCacheKey = uiKey;
     if (!state) { card.classList.add('hidden'); card.dataset.kind = ''; return; }
     card.classList.remove('hidden');
     card.dataset.kind = state.kind || '';
@@ -1267,6 +1320,8 @@
   /* ---------------- 结算 ---------------- */
   function finalizeRun() {
     if (!host) return;
+    flushDistanceComboMetrics();
+    flushDailySave();
     const G = host.G;
     if (G.ghostSavedForRun) return;
     G.ghostSavedForRun = true;
@@ -1489,6 +1544,8 @@
       loadSettings();
       ensureDaily();
       bindUI();
+      bindDailyFlush();
+      resetDailyMetricReporters();
       createGhostVisual();
       applySettings();
       refreshModeUI();

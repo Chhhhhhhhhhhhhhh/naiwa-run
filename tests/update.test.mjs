@@ -81,19 +81,20 @@ test('buildManifestUrls uses fixed static channels with minute bucket and no API
   assert.ok(urls.every(u => !u.includes('api.github.com')));
 });
 
-test('decideWebUpdate never refreshes mid-run or loops on cached HTML', () => {
+test('decideWebUpdate never auto-navigates mid-run or in menu (manual click only, never loops)', () => {
   const cur = 'http://127.0.0.1:8080/naiwa-run/?foo=1&_v=1.6.0';
   assert.deepEqual(U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.7.0', gameState: 'menu', reloadedFor: null, currentUrl: cur }), { action: 'none' });
   const defer = U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.8.0', gameState: 'play', reloadedFor: null, currentUrl: cur });
   assert.equal(defer.action, 'defer');
-  const reload = U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.8.0', gameState: 'menu', reloadedFor: null, currentUrl: cur });
-  assert.equal(reload.action, 'reload');
-  const u = new URL(reload.url);
+  const prompt = U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.8.0', gameState: 'menu', reloadedFor: null, currentUrl: cur });
+  assert.equal(prompt.action, 'prompt');
+  const u = new URL(prompt.url);
   assert.equal(u.searchParams.get('_v'), '1.8.0');
   assert.equal(u.searchParams.get('foo'), '1');
   assert.equal([...u.searchParams.keys()].filter(k => k === '_v').length, 1);
-  const prompt = U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.8.0', gameState: 'menu', reloadedFor: '1.8.0', currentUrl: cur });
-  assert.equal(prompt.action, 'prompt');
+  for (const gs of ['intro', 'pause', 'dying', 'over', 'draft']) {
+    assert.equal(U.decideWebUpdate({ localVersion: '1.7.0', remoteVersion: '1.8.0', gameState: gs, reloadedFor: null, currentUrl: cur }).action, 'defer');
+  }
 });
 
 test('buildUpdateNavigationUrl for web reload preserves query but cleans old _v', () => {

@@ -1,5 +1,6 @@
 package com.naiwa.run;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
@@ -10,6 +11,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -17,9 +19,14 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.webkit.ValueCallback;
+import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -54,6 +61,7 @@ public class NaiwaNativePlugin extends Plugin {
     private static final String PERMISSION_MSG_RETURN = "尚未允许安装权限：请开启“允许来自此来源的应用”后返回";
     private static final long PROGRESS_BYTES_STEP = 256L * 1024L;
     private static final long PROGRESS_TIME_STEP_MS = 150L;
+    private static final long MAX_RESUME_BYTES = 64L * 1024L * 1024L;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean downloading = new AtomicBoolean(false);
@@ -67,6 +75,7 @@ public class NaiwaNativePlugin extends Plugin {
     private volatile String verifiedSha256 = null;
     private volatile long verifiedVersionCode = 0L;
     private volatile long lastResumeLaunchAtMs = 0L;
+    private OnBackPressedCallback backPressedCallback = null;
 
     private static final class DownloadCancelledException extends Exception {
         DownloadCancelledException() {
@@ -97,20 +106,145 @@ public class NaiwaNativePlugin extends Plugin {
     @Override
     public void load() {
         super.load();
+        // Keep existing .part files on startup so interrupted downloads can resume via HTTP Range.
+        registerBackCallback();
+    }
+
+    private void registerBackCallback() {
         try {
-            Context context = getContext();
-            if (context == null) return;
-            File updatesDir = new File(context.getFilesDir(), "updates");
-            File[] partFiles = updatesDir.listFiles((dir, name) -> name.endsWith(".part"));
-            if (partFiles != null) {
-                for (File f : partFiles) {
-                    if (f != null && f.isFile()) {
-                        deleteQuietly(f);
+            AppCompatActivity activity = getActivity();
+            if (activity == null) return;
+            removeBackCallback();
+            OnBackPressedCallback callback = new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    handleNativeBackPressed();
+                }
+            };
+            backPressedCallback = callback;
+            activity.getOnBackPressedDispatcher().addCallback(activity, callback);
+        } catch (Throwable ignored) {
+            // Never let back dispatcher registration crash plugin load.
+        }
+    }
+
+    private void removeBackCallback() {
+        try {
+            if (backPressedCallback != null) {
+                backPressedCallback.remove();
+                backPressedCallback = null;
+            }
+        } catch (Throwable ignored) {
+            // Best-effort removal.
+        }
+    }
+
+    private void handleNativeBackPressed() {
+        try {
+            AppCompatActivity activity = getActivity();
+            if (activity == null) {
+                moveTaskToBackSafely();
+                return;
+            }
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Bridge bridge = getBridge();
+                        WebView wv = bridge != null ? bridge.getWebView() : null;
+                        if (wv == null) {
+                            moveTaskToBackSafely();
+                            return;
+                        }
+                        wv.evaluateJavascript(
+                            "(function(){try{if(typeof window.__naiwaNativeBack==='function'){var r=window.__naiwaNativeBack();return String(r||'handled');}}catch(e){}return 'background';})()",
+                            new ValueCallback<String>() {
+                                @Override
+                                public void onReceiveValue(String value) {
+                                    try {
+                                        String s = value == null ? "" : value.trim();
+                                        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+                                            s = s.substring(1, s.length() - 1);
+                                        }
+                                        s = s.trim();
+                                        if (s.length() == 0 || "null".equals(s) || "background".equals(s)) {
+                                            moveTaskToBackSafely();
+                                        }
+                                    } catch (Throwable t) {
+                                        moveTaskToBackSafely();
+                                    }
+                                }
+                            }
+                        );
+                    } catch (Throwable t) {
+                        moveTaskToBackSafely();
                     }
                 }
+            });
+        } catch (Throwable t) {
+            moveTaskToBackSafely();
+        }
+    }
+
+    private void moveTaskToBackSafely() {
+        try {
+            Activity activity = getActivity();
+            if (activity != null) activity.moveTaskToBack(true);
+        } catch (Throwable ignored) {
+            // Minimizing to background is best-effort; never finish() or exit process.
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        removeBackCallback();
+        super.handleOnDestroy();
+    }
+
+    private void emitAppState(final boolean isActive) {
+        try {
+            Bridge bridge = getBridge();
+            final WebView wv = bridge != null ? bridge.getWebView() : null;
+            if (wv == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('naiwa-app-state',{detail:{isActive:"
+                + (isActive ? "true" : "false") + "}}));";
+            Activity activity = getActivity();
+            if (activity != null) {
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            wv.evaluateJavascript(script, null);
+                        } catch (Throwable ignored) {
+                            // Ignore JS evaluation failure during lifecycle transitions.
+                        }
+                    }
+                });
+            } else {
+                wv.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            wv.evaluateJavascript(script, null);
+                        } catch (Throwable ignored) {
+                            // Ignore JS evaluation failure during lifecycle transitions.
+                        }
+                    }
+                });
             }
-        } catch (Exception ignored) {
-            // Cleanup is best-effort on startup.
+        } catch (Throwable ignored) {
+            // Never crash lifecycle callbacks.
+        }
+    }
+
+    private boolean isNetworkMetered() {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) return false;
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -127,6 +261,7 @@ public class NaiwaNativePlugin extends Plugin {
             ret.put("versionName", vn);
             ret.put("versionCode", vc);
             ret.put("packageName", context.getPackageName());
+            ret.put("metered", isNetworkMetered());
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("获取应用信息失败", e);
@@ -189,6 +324,7 @@ public class NaiwaNativePlugin extends Plugin {
 
         JSObject started = new JSObject();
         started.put("started", true);
+        started.put("metered", isNetworkMetered());
         call.resolve(started);
 
         executor.execute(() -> runDownloadAndInstall(url, sha256, size, versionCode, gen));
@@ -208,18 +344,7 @@ public class NaiwaNativePlugin extends Plugin {
                     // Best-effort disconnect.
                 }
             }
-            try {
-                Context context = getContext();
-                File updatesDir = new File(context.getFilesDir(), "updates");
-                File[] parts = updatesDir.listFiles((dir, name) -> name.endsWith(".part"));
-                if (parts != null) {
-                    for (File part : parts) {
-                        deleteQuietly(part);
-                    }
-                }
-            } catch (Exception ignored) {
-                // Best-effort part cleanup.
-            }
+            // Keep .part files on user cancel so a subsequent downloadAndInstall can resume via HTTP Range.
             downloading.set(false);
             emitStateWithVersion("cancelled", null, 0L);
             call.resolve(new JSObject());
@@ -391,8 +516,15 @@ public class NaiwaNativePlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        emitAppState(false);
+    }
+
+    @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        emitAppState(true);
         try {
             File file = verifiedApkFile;
             if (!(awaitingInstallPermission && file != null && file.exists())) {
@@ -436,6 +568,21 @@ public class NaiwaNativePlugin extends Plugin {
             File apkFile = new File(updatesDir, "NaiwaRun-" + versionCode + ".apk");
             partFile = new File(updatesDir, "NaiwaRun-" + versionCode + ".apk.part");
 
+            // Clean stale .part files from other (superseded) versionCodes only; keep current version's partial file.
+            try {
+                final String currentPartName = partFile.getName();
+                File[] otherParts = updatesDir.listFiles(
+                    (dir, name) -> name.endsWith(".part") && !name.equals(currentPartName)
+                );
+                if (otherParts != null) {
+                    for (File other : otherParts) {
+                        if (other != null && other.isFile()) deleteQuietly(other);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Stale part cleanup is best-effort.
+            }
+
             if (apkFile.exists()) {
                 emitStateWithVersion("verifying", null, versionCode);
                 VerifyResult cached = verifyApkFile(apkFile, sha256);
@@ -449,42 +596,83 @@ public class NaiwaNativePlugin extends Plugin {
                 deleteQuietly(apkFile);
             }
 
-            if (partFile.exists()) {
-                deleteQuietly(partFile);
+            long existing = partFile.exists() ? partFile.length() : 0L;
+            if (existing <= 0L || existing > MAX_RESUME_BYTES || (size > 0L && existing > size)) {
+                existing = 0L;
             }
-            emitDownloadProgress(0L, size, 0);
-            long received = downloadToFile(url, size, partFile, gen, versionCode);
-            if (isCancelled(gen)) {
-                deleteQuietly(partFile);
+
+            // Attempt 0 may resume an existing .part; on integrity/size mismatch with a resumed prefix,
+            // wipe and retry once from byte 0 automatically. Never loop beyond 2 attempts.
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (isCancelled(gen)) {
+                    cancelRequested = false;
+                    return;
+                }
+
+                boolean resumedPrefix = existing > 0L;
+                if (!(size > 0L && existing == size)) {
+                    emitDownloadProgress(existing, size > 0L ? size : existing, percentFor(existing, size));
+                    // IOException from network/read leaves .part intact for resume.
+                    downloadToFile(url, size, partFile, existing, gen, versionCode);
+                    if (isCancelled(gen)) {
+                        cancelRequested = false;
+                        return;
+                    }
+
+                    long onDisk = partFile.exists() ? partFile.length() : 0L;
+                    boolean sizeValid = size > 0L ? (onDisk == size) : (onDisk > 0L);
+                    if (!sizeValid) {
+                        if (attempt == 0 && resumedPrefix) {
+                            deleteQuietly(partFile);
+                            existing = 0L;
+                            continue;
+                        }
+                        deleteQuietly(partFile);
+                        emitError("安装包大小校验失败，已清理缓存，请重新下载", versionCode);
+                        return;
+                    }
+                } else {
+                    emitDownloadProgress(existing, size, 100);
+                }
+
+                long completedBytes = partFile.exists() ? partFile.length() : 0L;
+                emitDownloadProgress(completedBytes, size > 0L ? size : completedBytes, 100);
+
+                if (apkFile.exists()) deleteQuietly(apkFile);
+                if (!partFile.renameTo(apkFile)) {
+                    copyFileOrThrow(partFile, apkFile);
+                    deleteQuietly(partFile);
+                }
+
+                emitStateWithVersion("verifying", null, versionCode);
+                // verifyApkFile streams the whole renamed file from byte 0 for SHA-256, then checks
+                // package name, versionCode > current and signing certificate equality.
+                VerifyResult vr = verifyApkFile(apkFile, sha256);
+                if (vr.error != null) {
+                    // Never resume a corrupt or untrusted payload: delete both .apk temp and .part.
+                    deleteQuietly(apkFile);
+                    deleteQuietly(partFile);
+                    if (attempt == 0 && resumedPrefix) {
+                        existing = 0L;
+                        continue;
+                    }
+                    emitError(vr.error, versionCode);
+                    return;
+                }
+
+                verifiedApkFile = apkFile;
+                verifiedSha256 = sha256;
+                verifiedVersionCode = vr.archiveVersionCode;
+                proceedToInstallAfterVerify(apkFile, versionCode);
                 return;
             }
-            int finalPercent = size > 0L ? (int) Math.min(100L, (received * 100L) / size) : 100;
-            emitDownloadProgress(received, size > 0L ? size : received, finalPercent);
-
-            if (apkFile.exists()) deleteQuietly(apkFile);
-            if (!partFile.renameTo(apkFile)) {
-                copyFileOrThrow(partFile, apkFile);
-                deleteQuietly(partFile);
-            }
-
-            emitStateWithVersion("verifying", null, versionCode);
-            VerifyResult vr = verifyApkFile(apkFile, sha256);
-            if (vr.error != null) {
-                deleteQuietly(apkFile);
-                emitError(vr.error, versionCode);
-                return;
-            }
-
-            verifiedApkFile = apkFile;
-            verifiedSha256 = sha256;
-            verifiedVersionCode = vr.archiveVersionCode;
-            proceedToInstallAfterVerify(apkFile, versionCode);
         } catch (DownloadCancelledException e) {
-            if (partFile != null) deleteQuietly(partFile);
+            // Keep .part on cancel so next user tap can resume; reset cancel flag cleanly.
+            cancelRequested = false;
         } catch (Exception e) {
-            if (partFile != null) deleteQuietly(partFile);
+            // Keep .part on transient network/read failure so next user tap can resume.
             if (!isCancelled(gen)) {
-                emitError("下载更新失败：" + safeMessage(e), versionCode);
+                emitError("下载更新失败：" + safeMessage(e) + "（再次点击可断点续传）", versionCode);
             }
         } finally {
             if (sessionGeneration.get() == gen) {
@@ -511,7 +699,8 @@ public class NaiwaNativePlugin extends Plugin {
         }
     }
 
-    private long downloadToFile(String initialUrl, long expectedSize, File partFile, int gen, long versionCode) throws Exception {
+    private long downloadToFile(String initialUrl, long expectedSize, File partFile, long resumeFrom, int gen, long versionCode) throws Exception {
+        long existing = Math.max(0L, resumeFrom);
         String currentUrl = initialUrl;
         int redirects = 0;
         while (true) {
@@ -534,8 +723,12 @@ public class NaiwaNativePlugin extends Plugin {
             try {
                 conn = (HttpsURLConnection) urlObj.openConnection();
                 conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
+                conn.setReadTimeout(45000);
                 conn.setInstanceFollowRedirects(false);
+                if (existing > 0L) {
+                    // Propagate Range header on every redirect hop as well.
+                    conn.setRequestProperty("Range", "bytes=" + existing + "-");
+                }
                 if (sessionGeneration.get() == gen) {
                     activeConnection = conn;
                 }
@@ -557,17 +750,35 @@ public class NaiwaNativePlugin extends Plugin {
                     continue;
                 }
 
-                if (code < 200 || code >= 300) {
+                boolean append;
+                if (code == 206 && existing > 0L) {
+                    append = true;
+                } else if (code == 200) {
+                    // Server ignored Range or no resume requested: overwrite from byte 0.
+                    append = false;
+                } else {
                     throw new IOException("服务器响应异常 HTTP " + code);
                 }
 
                 long contentLength = conn.getContentLengthLong();
-                long total = expectedSize > 0L ? expectedSize : (contentLength > 0L ? contentLength : 0L);
-                long received = 0L;
+                long total;
+                long received;
+                long baseOffset;
+                if (append) {
+                    received = existing;
+                    baseOffset = existing;
+                    total = contentLength >= 0L ? existing + contentLength : expectedSize;
+                } else {
+                    received = 0L;
+                    baseOffset = 0L;
+                    total = contentLength >= 0L ? contentLength : expectedSize;
+                }
+                if (total <= 0L && expectedSize > 0L) total = expectedSize;
+
                 long lastEmitBytes = -1L;
                 long lastEmitMs = 0L;
                 in = conn.getInputStream();
-                out = new FileOutputStream(partFile, false);
+                out = new FileOutputStream(partFile, append);
                 byte[] buffer = new byte[65536];
                 int n;
                 while ((n = in.read(buffer)) != -1) {
@@ -578,15 +789,14 @@ public class NaiwaNativePlugin extends Plugin {
                     received += n;
                     long now = System.currentTimeMillis();
                     if (lastEmitBytes < 0L || received - lastEmitBytes >= PROGRESS_BYTES_STEP || now - lastEmitMs >= PROGRESS_TIME_STEP_MS) {
-                        int percent = total > 0L ? (int) Math.min(100L, (received * 100L) / total) : 0;
-                        emitDownloadProgress(received, total, percent);
+                        emitDownloadProgress(received, total > 0L ? total : received, percentFor(received, total));
                         lastEmitBytes = received;
                         lastEmitMs = now;
                     }
                 }
                 out.flush();
                 if (isCancelled(gen)) throw new DownloadCancelledException();
-                if (contentLength > 0L && received != contentLength) {
+                if (contentLength > 0L && (received - baseOffset) != contentLength) {
                     throw new IOException("下载文件不完整，请重试");
                 }
                 return received;
@@ -720,12 +930,18 @@ public class NaiwaNativePlugin extends Plugin {
         }
     }
 
+    private static int percentFor(long received, long total) {
+        if (total <= 0L || received <= 0L) return 0;
+        return (int) Math.max(0L, Math.min(100L, (received * 100L) / total));
+    }
+
     private void emitDownloadProgress(long received, long total, int percent) {
         JSObject data = new JSObject();
         data.put("state", "downloading");
         data.put("received", received);
         data.put("total", total);
         data.put("percent", Math.max(0, Math.min(100, percent)));
+        data.put("metered", isNetworkMetered());
         notifyListeners("updateState", data);
     }
 
@@ -734,6 +950,7 @@ public class NaiwaNativePlugin extends Plugin {
         data.put("state", state);
         if (message != null) data.put("message", message);
         if (versionCode > 0L) data.put("versionCode", versionCode);
+        data.put("metered", isNetworkMetered());
         notifyListeners("updateState", data);
     }
 

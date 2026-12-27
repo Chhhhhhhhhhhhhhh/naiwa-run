@@ -26,7 +26,65 @@ const Models = (() => {
   const windTimeUniform = { value: 0 };
   const groundScrollUniform = { value: 0 };
   const duskGlowUniform = { value: 0 };
+  const forestScrollUniform = { value: 0 };
   let studioEnvTex = null;
+  let studioEnvRT = null;
+
+  // three r128 的 Object3D.copy() 会对 userData 执行 JSON.parse(JSON.stringify(...))：
+  // 若 userData 里直接存 Object3D/Material/子节点数组，会在每次 clone() 时触发整棵子树与贴图的 toJSON → canvas.toDataURL()
+  // （冷启动与运行时都会卡出数百毫秒~秒级长任务），且克隆出来的 userData 引用退化成无效的普通 JSON 对象。
+  // 解决：对象引用一律通过 uref() 以「非枚举属性」写入 userData（JSON.stringify 完全忽略），
+  // 并包装一次 Object3D.prototype.copy 在克隆完成后按子树映射把这些引用重绑到克隆体内部的新子节点上。
+  function uref(obj, key, value) {
+    Object.defineProperty(obj.userData, key, { value, enumerable: false, writable: true, configurable: true });
+  }
+  (function installSafeObjectCopy() {
+    const proto = THREE.Object3D.prototype;
+    const origCopy = proto.copy;
+    if (!origCopy || origCopy.__naiwaRefSafe) return;
+    const wrapped = function (source, recursive = true) {
+      const out = origCopy.call(this, source, recursive);
+      const pairs = [[source, out]];
+      const nodeMap = new Map([[source, out]]);
+      if (recursive) {
+        const walk = (s, d) => {
+          const sc = s.children, dc = d.children, n = Math.min(sc.length, dc.length);
+          for (let i = 0; i < n; i++) {
+            pairs.push([sc[i], dc[i]]);
+            nodeMap.set(sc[i], dc[i]);
+            walk(sc[i], dc[i]);
+          }
+        };
+        walk(source, out);
+      }
+      for (let p = 0; p < pairs.length; p++) {
+        const su = pairs[p][0].userData, du = pairs[p][1].userData;
+        if (!su || !du) continue;
+        const props = Object.getOwnPropertyNames(su);
+        for (let i = 0; i < props.length; i++) {
+          const k = props[i];
+          if (Object.prototype.propertyIsEnumerable.call(su, k)) continue;
+          const val = su[k];
+          let mapped = val;
+          if (Array.isArray(val)) {
+            const arr = [];
+            for (let a = 0; a < val.length; a++) {
+              const item = val[a];
+              if (item && item.isObject3D) { if (nodeMap.has(item)) arr.push(nodeMap.get(item)); }
+              else arr.push(item);
+            }
+            mapped = arr;
+          } else if (val && val.isObject3D) {
+            mapped = nodeMap.has(val) ? nodeMap.get(val) : null;
+          }
+          Object.defineProperty(du, k, { value: mapped, enumerable: false, writable: true, configurable: true });
+        }
+      }
+      return out;
+    };
+    wrapped.__naiwaRefSafe = true;
+    proto.copy = wrapped;
+  })();
 
   function setWorldBend(x, y, cam = null) {
     worldBendUniform.value.set(x, y);
@@ -83,6 +141,7 @@ const Models = (() => {
       envScene.add(floorBounce);
 
       const rt = pmrem.fromScene(envScene, 0.04);
+      studioEnvRT = rt;
       studioEnvTex = rt.texture;
       envScene.traverse(n => {
         if (n.isMesh) { n.geometry.dispose(); n.material.dispose(); }
@@ -94,12 +153,30 @@ const Models = (() => {
     return studioEnvTex;
   }
   function getStudioEnv() { return studioEnvTex; }
+  function refreshStudioEnv(renderer, rootObjects = []) {
+    if (studioEnvRT) { try { studioEnvRT.dispose(); } catch (e) {} }
+    studioEnvRT = null;
+    studioEnvTex = null;
+    const next = initStudioEnv(renderer);
+    for (const root of rootObjects) {
+      if (!root || !root.traverse) continue;
+      root.traverse(n => {
+        if (!n.material) return;
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of mats) {
+          if (m && m.envMap) { m.envMap = next || m.envMap; m.needsUpdate = true; }
+        }
+      });
+    }
+    return next;
+  }
 
   function applyWorldBend(material, opts = null) {
     const wind = Boolean(opts?.wind);
     const windAmp = opts?.windAmp ?? 1.0;
     const antiTileGrass = Boolean(opts?.antiTileGrass);
     const duskGlow = Boolean(opts?.duskGlow);
+    const forestScroll = Boolean(opts?.forestScroll);
     if (!material || material.isShaderMaterial || material.userData?.worldBent) return material;
     material.userData = { ...(material.userData || {}), worldBent: true };
     if (material.isSpriteMaterial) {
@@ -120,6 +197,7 @@ const Models = (() => {
       material.customProgramCacheKey = () => 'sprite-world-bend';
     } else {
       const cacheKey = antiTileGrass ? 'mesh-world-bend-grass'
+        : forestScroll ? 'mesh-world-bend-forest-wind'
         : duskGlow ? 'mesh-world-bend-dusk'
         : wind ? 'mesh-world-bend-wind' : 'mesh-world-bend';
       material.onBeforeCompile = shader => {
@@ -141,6 +219,10 @@ const Models = (() => {
           shader.uniforms.uDuskGlow = duskGlowUniform;
           vHead += 'attribute float aGlow;\nvarying float vDuskGlow;\n';
         }
+        if (forestScroll) {
+          shader.uniforms.uForestScroll = forestScrollUniform;
+          vHead += 'uniform float uForestScroll;\n';
+        }
         shader.vertexShader = shader.vertexShader.replace('void main() {', vHead + 'void main() {');
         if (wind) {
           shader.vertexShader = shader.vertexShader.replace(
@@ -161,6 +243,7 @@ const Models = (() => {
           `vec4 mvPosition = vec4( transformed, 1.0 );
           #ifdef USE_INSTANCING
             mvPosition = instanceMatrix * mvPosition;
+            ${forestScroll ? 'mvPosition.z = 14.0 - mod(14.0 - mvPosition.z - uForestScroll, 148.0);' : ''}
           #endif
           vec4 bendWorldPos = modelMatrix * mvPosition;
           ${antiTileGrass ? 'vGrassWorld = vec2( bendWorldPos.x, bendWorldPos.z - uGroundScroll );' : ''}
@@ -271,12 +354,74 @@ const Models = (() => {
   const streetKit = new Map();
   const obstacleKit = new Map();
   let thanosAsset = null;
+  // 兼容离线 KHR_mesh_quantization：加载时把带非 Float32 顶点坐标的网格按节点反量化矩阵还原成标准局部坐标 Float32。
+  // 这样运行时零解码器、外观与原始完全一致，且保留“下载/APK 体积减半 + setStreetDetail 直接换 geometry”的全部逻辑不变。
+  function bakeQuantizedMeshes(root) {
+    root.updateMatrixWorld(true);
+    const invRoot = root.matrixWorld.clone().invert();
+    const rel = new THREE.Matrix4();
+    const normalMat = new THREE.Matrix3();
+    const v = new THREE.Vector3();
+    root.traverse(node => {
+      if (!node.isMesh || !node.geometry) return;
+      const pos = node.geometry.getAttribute('position');
+      if (!pos || (pos.array instanceof Float32Array && !pos.normalized)) return;
+      rel.multiplyMatrices(invRoot, node.matrixWorld);
+      normalMat.getNormalMatrix(rel);
+      // three r128 getX/Y/Z 直接返回 typed array 原始值（不归一化），normalized 量化属性需先在 CPU 侧反归一化再乘节点反量化矩阵
+      const pArrRaw = pos.array;
+      const pDenom = pos.normalized
+        ? (pArrRaw instanceof Int16Array ? 32767 : pArrRaw instanceof Int8Array ? 127 : pArrRaw instanceof Uint16Array ? 65535 : 255)
+        : 1;
+      const pSignedNorm = pDenom === 32767 || pDenom === 127;
+      const pArr = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        let px = pos.getX(i) / pDenom, py = pos.getY(i) / pDenom, pz = pos.getZ(i) / pDenom;
+        if (pSignedNorm) { if (px < -1) px = -1; if (py < -1) py = -1; if (pz < -1) pz = -1; }
+        v.set(px, py, pz).applyMatrix4(rel);
+        pArr[i * 3] = v.x; pArr[i * 3 + 1] = v.y; pArr[i * 3 + 2] = v.z;
+      }
+      node.geometry.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+      const norm = node.geometry.getAttribute('normal');
+      if (norm) {
+        const nArr = new Float32Array(norm.count * 3);
+        for (let i = 0; i < norm.count; i++) {
+          v.set(norm.getX(i), norm.getY(i), norm.getZ(i)).applyMatrix3(normalMat).normalize();
+          nArr[i * 3] = v.x; nArr[i * 3 + 1] = v.y; nArr[i * 3 + 2] = v.z;
+        }
+        node.geometry.setAttribute('normal', new THREE.BufferAttribute(nArr, 3));
+      }
+      const uv = node.geometry.getAttribute('uv');
+      if (uv && !(uv.array instanceof Float32Array)) {
+        const us = uv.normalized ? (uv.array instanceof Uint16Array ? 65535 : 255) : 1;
+        const uArr = new Float32Array(uv.count * 2);
+        for (let i = 0; i < uv.count; i++) { uArr[i * 2] = uv.getX(i) / us; uArr[i * 2 + 1] = uv.getY(i) / us; }
+        node.geometry.setAttribute('uv', new THREE.BufferAttribute(uArr, 2));
+      }
+      // 反量化变换烘焙进顶点后，将节点及父链中间 Group 的变换归一为单位矩阵，恢复原 GLB 的单位变换层级
+      let cur = node;
+      while (cur && cur !== root) {
+        cur.position.set(0, 0, 0);
+        cur.quaternion.set(0, 0, 0, 1);
+        cur.scale.set(1, 1, 1);
+        cur.updateMatrix();
+        cur = cur.parent;
+      }
+      node.geometry.computeBoundingBox();
+      node.geometry.computeBoundingSphere();
+    });
+    root.updateMatrixWorld(true);
+  }
   function preparePaintedAsset(source) {
+    bakeQuantizedMeshes(source);
     const material = applyWorldBend(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    material.userData.sharedMaterial = true;
     const paint = new THREE.Color();
+    const oldMats = new Set();
     source.traverse(node => {
       if (!node.isMesh) return;
       const attribute = node.geometry.getAttribute('color');
+      if (!attribute) return;
       // Match the current renderer's color encoding while keeping standard linear colors in the GLB.
       const scale = attribute.normalized ? (attribute.array instanceof Uint16Array ? 65535 : 255) : 1;
       for (let i = 0; i < attribute.count; i++) {
@@ -284,10 +429,12 @@ const Models = (() => {
         paint.convertLinearToSRGB();
         attribute.setXYZ(i, paint.r * scale, paint.g * scale, paint.b * scale);
       }
-      node.material.dispose();
+      attribute.needsUpdate = true;
+      if (node.material && node.material !== material) oldMats.add(node.material);
       node.material = material;
       node.userData.sharedAsset = true;
     });
+    for (const om of oldMats) { if (om && om.dispose) om.dispose(); }
   }
   const WIND_STREET_PARTS = new Set([
     'PlaneTree', 'PlaneTreeFar', 'BlossomTree', 'BlossomTreeFar',
@@ -332,6 +479,8 @@ const Models = (() => {
     preparePaintedAsset(source);
     const windMat = applyWorldBend(new THREE.MeshLambertMaterial({ vertexColors: true }), { wind: true, windAmp: 1.0 });
     const duskMat = applyWorldBend(new THREE.MeshLambertMaterial({ vertexColors: true }), { duskGlow: true });
+    windMat.userData.sharedMaterial = true;
+    duskMat.userData.sharedMaterial = true;
     source.traverse(node => {
       if (!node.isMesh) return;
       if (WIND_STREET_PARTS.has(node.name)) node.material = windMat;
@@ -410,7 +559,7 @@ const Models = (() => {
     const name = body?.userData.streetModel;
     if (name) body.geometry = streetKit.get(far ? name + 'Far' : name).geometry;
     const hide = root.userData.farHide;
-    if (hide) for (const node of hide) node.visible = !far;
+    if (hide) for (const node of hide) node.visible = node.userData.lampDuskFx ? (!far && duskGlowUniform.value > 0.01) : !far;
   }
   function mergeStatic(parts, material, { vertexColors = false, withUV = false } = {}) {
     const vertexCount = parts.reduce((sum, m) => sum + m.geometry.attributes.position.count, 0);
@@ -452,6 +601,110 @@ const Models = (() => {
     if (uvs) geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     return new THREE.Mesh(geometry, material);
+  }
+
+  // 按“同一材质引用”合并子树内的不透明普通网格（跨子 Group 烘焙相对 root 的局部矩阵），保留全部外观。
+  // 不动透明物体/Sprite/蒙皮/实例化/被 keep 引用的动态节点，避免破坏绘制排序与逐实例动画。
+  function mergeGroupMeshesByMaterial(root, { disposeSourceGeometry = false, keep = new Set() } = {}) {
+    if (!root) return root;
+    root.updateMatrixWorld(true);
+    const rootInv = root.matrixWorld.clone().invert();
+    const geomRefs = new Map();
+    const meshNodes = [];
+    root.traverse(m => {
+      if (!m.isMesh) return;
+      meshNodes.push(m);
+      if (m.geometry) geomRefs.set(m.geometry, (geomRefs.get(m.geometry) || 0) + 1);
+    });
+    const buckets = new Map();
+    for (const m of meshNodes) {
+      if (m.isSkinnedMesh || m.isInstancedMesh || !m.geometry || !m.material || Array.isArray(m.material)) continue;
+      if (m.material.transparent || m.userData.contactShadow || m.userData.noMerge || keep.has(m)) continue;
+      let anc = m;
+      let skip = false;
+      while (anc && anc !== root) {
+        if (anc.userData.keepSeparate || keep.has(anc)) { skip = true; break; }
+        anc = anc.parent;
+      }
+      if (skip) continue;
+      const mat = m.material;
+      const pos = m.geometry.getAttribute('position');
+      const norm = m.geometry.getAttribute('normal');
+      const uv = m.geometry.getAttribute('uv');
+      const col = m.geometry.getAttribute('color');
+      if (!pos || (mat.map && !uv) || (mat.vertexColors && !col)) continue;
+      let list = buckets.get(mat);
+      if (!list) { list = []; buckets.set(mat, list); }
+      list.push({ m, mat: rootInv.clone().multiply(m.matrixWorld) });
+    }
+    const nm = new THREE.Matrix3(), tv = new THREE.Vector3();
+    for (const [material, entries] of buckets) {
+      if (entries.length < 2) continue;
+      let vCount = 0, iCount = 0;
+      for (const e of entries) {
+        const g = e.m.geometry;
+        vCount += g.getAttribute('position').count;
+        iCount += g.index ? g.index.count : g.getAttribute('position').count;
+      }
+      const positions = new Float32Array(vCount * 3);
+      const normals = new Float32Array(vCount * 3);
+      const uvs = material.map ? new Float32Array(vCount * 2) : null;
+      const colors = material.vertexColors ? new Float32Array(vCount * 3) : null;
+      const indices = vCount > 65535 ? new Uint32Array(iCount) : new Uint16Array(iCount);
+      let vo = 0, io = 0;
+      for (const e of entries) {
+        const g = e.m.geometry, mm = e.mat;
+        nm.getNormalMatrix(mm);
+        const pos = g.getAttribute('position'), norm = g.getAttribute('normal'), uv = g.getAttribute('uv'), col = g.getAttribute('color');
+        const us = uv && uv.normalized ? (uv.array instanceof Uint16Array ? 65535 : 255) : 1;
+        const cs = col && col.normalized ? (col.array instanceof Uint16Array ? 65535 : 255) : 1;
+        for (let i = 0; i < pos.count; i++) {
+          const o3 = (vo + i) * 3;
+          tv.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(mm).toArray(positions, o3);
+          if (norm) tv.set(norm.getX(i), norm.getY(i), norm.getZ(i)).applyMatrix3(nm).normalize().toArray(normals, o3);
+          if (uvs) { uvs[(vo + i) * 2] = uv.getX(i) / us; uvs[(vo + i) * 2 + 1] = uv.getY(i) / us; }
+          if (colors) { colors[o3] = col.getX(i) / cs; colors[o3 + 1] = col.getY(i) / cs; colors[o3 + 2] = col.getZ(i) / cs; }
+        }
+        if (g.index) {
+          for (let k = 0; k < g.index.count; k++) indices[io++] = vo + g.index.getX(k);
+        } else {
+          for (let k = 0; k < pos.count; k++) indices[io++] = vo + k;
+        }
+        vo += pos.count;
+      }
+      const mergedGeo = new THREE.BufferGeometry();
+      mergedGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      if (uvs) mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      if (colors) mergedGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      mergedGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+      mergedGeo.computeBoundingSphere();
+      const merged = new THREE.Mesh(mergedGeo, material);
+      merged.castShadow = entries.some(e => e.m.castShadow);
+      merged.renderOrder = entries[0].m.renderOrder;
+      root.add(merged);
+      for (const e of entries) {
+        const gm = e.m.geometry;
+        if (e.m.parent) e.m.parent.remove(e.m);
+        if (geomRefs.has(gm)) {
+          const left = geomRefs.get(gm) - 1;
+          geomRefs.set(gm, left);
+          if (left === 0 && disposeSourceGeometry) gm.dispose();
+        }
+      }
+    }
+    // 清掉合并后已空的中间 Group，减少树遍历
+    const emptyGroups = [];
+    for (let i = root.children.length - 1; i >= 0; i--) {
+      const ch = root.children[i];
+      if (!ch.isGroup || ch.isSprite) continue;
+      if (ch.children.length === 0 && !ch.userData.beacon) emptyGroups.push(ch);
+    }
+    for (const eg of emptyGroups) {
+      if (eg.parent) eg.parent.remove(eg);
+    }
+    root.updateMatrixWorld(true);
+    return root;
   }
   // Bake each stationary prop's solid pieces into one draw per lighting mode.
   // Textures, translucent glass and text sprites keep their individual materials.
@@ -565,6 +818,8 @@ const Models = (() => {
         polygonOffsetUnits: -1,
       }));
       st.mats.set(key, mat);
+      mat.userData.sharedMaterial = true;
+      mat.userData.sharedMap = true;
     }
     const m = new THREE.Mesh(unitShadowGeo, mat);
     m.rotation.x = -Math.PI / 2;
@@ -594,6 +849,7 @@ const Models = (() => {
 
   // 同一段文字只画一次画布，Sprite 之间共享贴图，减少跑图时的 canvas 绘制和显存上涨。
   const labelTextures = new Map();
+  let labelFontRedrawHooked = false;
   function labelTexture(text, bg, fg) {
     const key = `${text}|${bg}|${fg}`;
     let tex = labelTextures.get(key);
@@ -601,23 +857,36 @@ const Models = (() => {
     const cv = document.createElement('canvas');
     cv.width = 256; cv.height = 96;
     const c = cv.getContext('2d');
-    c.fillStyle = bg;
-    const r = 22;
-    c.beginPath();
-    c.moveTo(r, 4); c.arcTo(252, 4, 252, 92, r); c.arcTo(252, 92, 4, 92, r);
-    c.arcTo(4, 92, 4, 4, r); c.arcTo(4, 4, 252, 4, r); c.closePath(); c.fill();
-    c.lineWidth = 6; c.strokeStyle = '#3a2b20'; c.stroke();
-    c.font = 'bold 44px "ZCOOL KuaiLe","Microsoft YaHei",sans-serif';
-    c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(text, 128, 50);
+    const draw = () => {
+      c.clearRect(0, 0, 256, 96);
+      c.fillStyle = bg;
+      const r = 22;
+      c.beginPath();
+      c.moveTo(r, 4); c.arcTo(252, 4, 252, 92, r); c.arcTo(252, 92, 4, 92, r);
+      c.arcTo(4, 92, 4, 4, r); c.arcTo(4, 4, 252, 4, r); c.closePath(); c.fill();
+      c.lineWidth = 6; c.strokeStyle = '#3a2b20'; c.stroke();
+      c.font = 'bold 44px "ZCOOL KuaiLe","Microsoft YaHei",sans-serif';
+      c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(text, 128, 50);
+    };
+    draw();
     tex = new THREE.CanvasTexture(cv);
+    tex.userData = { redraw: () => { draw(); tex.needsUpdate = true; } }; // three r128 Texture 默认无 userData
     labelTextures.set(key, tex);
+    if (!labelFontRedrawHooked && typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+      labelFontRedrawHooked = true;
+      // 字体晚到时原地重绘已有画布纹理，HTML 与 3D 招牌字体保持一致，不重建任何材质
+      document.fonts.ready.then(() => {
+        for (const t of labelTextures.values()) t.userData.redraw && t.userData.redraw();
+      }).catch(() => {});
+    }
     return tex;
   }
   function label(text, bg = '#fff6e3', fg = '#3a2b20', w = 2.0) {
     const sp = new THREE.Sprite(applyWorldBend(new THREE.SpriteMaterial({ map: labelTexture(text, bg, fg), transparent: true, depthTest: true })));
     sp.scale.set(w, w * 96 / 256, 1);
-    sp.userData.sharedAsset = true; // 贴图是共享缓存，回收时不要 dispose
+    sp.userData.sharedAsset = true; // 几何由 three 共享，贴图是共享缓存
+    sp.material.userData.sharedMap = true; // 材质本身每实例可释放，仅贴图共享不释放
     return sp;
   }
 
@@ -932,6 +1201,14 @@ const Models = (() => {
     pass.visible = false;
     chestMount.add(pass);
 
+    // 同材质静态零件合并：墨镜 14→4、皇冠 22→6、金牌 12→4 次 Draw（外观与材质完全不变）
+    const matSet = new Set();
+    for (const grp of [glasses, crown, pass]) {
+      mergeGroupMeshesByMaterial(grp, { disposeSourceGeometry: true });
+      grp.traverse(m => { if (m.material) matSet.add(m.material); });
+    }
+    for (const m of matSet) { m.userData.sharedMaterial = true; if (m.map) m.userData.sharedMap = true; }
+
     return {
       headMount,
       chestMount,
@@ -971,7 +1248,7 @@ const Models = (() => {
       arms.push(arm);
       g.add(arm);
     }
-    g.userData.arms = arms;
+    uref(g, 'arms', arms);
     return g;
   }
 
@@ -1138,8 +1415,10 @@ const Models = (() => {
     };
     return parcelAssets;
   }
-  function parcelObstacle() {
+  let parcelProto = null, ironboxProto = null, bouncePadProto = null;
+  function buildParcelProto() {
     const a = getParcelAssets();
+    for (const v of Object.values(a)) { if (v && v.isMaterial) { v.userData.sharedMaterial = true; if (v.map) v.userData.sharedMap = true; } }
     const g = new THREE.Group();
     g.add(mesh(a.geoBody, a.bodyMat, 0, 0.325, 0));
     g.add(mesh(a.geoFlap, a.flapMat, -0.303, 0.655, 0));
@@ -1156,6 +1435,13 @@ const Models = (() => {
     sticker.position.set(0.27, 0.38, 0.495);
     g.add(sticker);
     g.add(makeContactShadow(...obstacleShadowSpec.parcel));
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    mergeGroupMeshesByMaterial(g);
+    return g;
+  }
+  function parcelObstacle() {
+    if (!parcelProto) parcelProto = buildParcelProto();
+    const g = parcelProto.clone(true);
     g.traverse(n => { n.userData.sharedAsset = true; });
     return g;
   }
@@ -1215,8 +1501,9 @@ const Models = (() => {
     };
     return ironboxAssets;
   }
-  function ironboxObstacle() {
+  function buildIronboxProto() {
     const a = getIronboxAssets();
+    for (const v of Object.values(a)) { if (v && v.isMaterial) { v.userData.sharedMaterial = true; if (v.map) v.userData.sharedMap = true; } }
     const g = new THREE.Group();
     g.add(mesh(a.geoPlinth, a.darkSteelMat, 0, 0.03, 0));
     g.add(mesh(a.geoBody, a.bodyMat, 0, 0.44, 0));
@@ -1236,6 +1523,13 @@ const Models = (() => {
     tag.position.set(0, 0.27, 0.54);
     g.add(tag);
     g.add(makeContactShadow(...obstacleShadowSpec.ironbox));
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    mergeGroupMeshesByMaterial(g);
+    return g;
+  }
+  function ironboxObstacle() {
+    if (!ironboxProto) ironboxProto = buildIronboxProto();
+    const g = ironboxProto.clone(true);
     g.traverse(n => { n.userData.sharedAsset = true; });
     return g;
   }
@@ -1265,8 +1559,9 @@ const Models = (() => {
     };
     return bouncePadAssets;
   }
-  function bouncePad() {
+  function buildBouncePadProto() {
     const a = getBouncePadAssets();
+    for (const v of Object.values(a)) { if (v && v.isMaterial) { v.userData.sharedMaterial = true; if (v.map) v.userData.sharedMap = true; } }
     const g = new THREE.Group();
     g.add(mesh(a.geoBaseDisc, a.baseMat, 0, 0.015, 0, false));
     const outerRing = mesh(a.geoOuterRing, a.glowMat, 0, 0.034, 0, false);
@@ -1296,8 +1591,14 @@ const Models = (() => {
     }
     g.traverse(n => { n.userData.sharedAsset = true; });
     g.userData.isBubblePad = true;
-    g.userData.bubble = dome;
-    g.userData.pulseRing = pulseRing;
+    mergeGroupMeshesByMaterial(g);
+    return g;
+  }
+  function bouncePad() {
+    if (!bouncePadProto) bouncePadProto = buildBouncePadProto();
+    const g = bouncePadProto.clone(true);
+    g.traverse(n => { n.userData.sharedAsset = true; });
+    g.userData.isBubblePad = true;
     return g;
   }
 
@@ -1321,7 +1622,7 @@ const Models = (() => {
         heart.scale.set(0.36, 0.36, 1);
         heart.userData.sharedAsset = true;
         g.add(heart);
-        g.userData.phoneHeart = heart;
+        uref(g, 'phoneHeart', heart);
       }
       return g;
     }
@@ -1360,7 +1661,7 @@ const Models = (() => {
       glow.scale.set(0.75, 0.75, 1);
       glow.userData.sharedAsset = true;
       g.add(lb, glow);
-      g.userData.gauntletGlow = glow;
+        uref(g, 'gauntletGlow', glow);
     } else if (type === 'emo') {
       g.add(mesh(box(1.2, 2.2, 0.3), T(0x4a3b6b), 0, 1.1, 0));
       g.add(mesh(box(1.28, 2.28, 0.06), T(0x6b5a94), 0, 1.1, 0.13, false));
@@ -1532,9 +1833,19 @@ const Models = (() => {
       coinProto.add(mesh(new THREE.LatheGeometry(outlinePts, 12), outlineMat, 0, 0, 0, false));
 
       coinProto.rotation.z = -0.32;
-      coinProto.traverse(n => { n.userData.sharedAsset = true; }); // 共享几何/材质，回收时不 dispose
+      coinProto.traverse(n => {
+        n.userData.sharedAsset = true; // 共享几何/材质，回收时不 dispose
+        if (n.material) n.material.userData.sharedMaterial = true;
+      });
     }
     return coinProto.clone(true);
+  }
+  function coinRenderSpec() {
+    coin();
+    return {
+      baseRotationZ: coinProto.rotation.z,
+      parts: coinProto.children.filter(c => c.isMesh).map(c => ({ geometry: c.geometry, material: c.material })),
+    };
   }
 
   // 空中高价值收集物：金装婴儿奶粉罐（仅 2 次 draw call：贴图罐体 + 深色描边）
@@ -1623,9 +1934,19 @@ const Models = (() => {
       powderProto.add(mesh(new THREE.LatheGeometry(outPts, 14), outMat, 0, 0, 0, false));
 
       powderProto.rotation.z = -0.18;
-      powderProto.traverse(n => { n.userData.sharedAsset = true; });
+      powderProto.traverse(n => {
+        n.userData.sharedAsset = true;
+        if (n.material) n.material.userData.sharedMaterial = true;
+      });
     }
     return powderProto.clone(true);
+  }
+  function powderRenderSpec() {
+    milkPowder();
+    return {
+      baseRotationZ: powderProto.rotation.z,
+      parts: powderProto.children.filter(c => c.isMesh).map(c => ({ geometry: c.geometry, material: c.material })),
+    };
   }
 
   const beaconTextures = {};
@@ -1664,6 +1985,7 @@ const Models = (() => {
       beaconTextures.floor = new THREE.CanvasTexture(floorCanvas);
     }
     const marker = new THREE.Group();
+    marker.name = '__pickupBeacon';
     const beam = new THREE.Sprite(applyWorldBend(new THREE.SpriteMaterial({
       map: beaconTextures.beam, color, transparent: true, depthWrite: false, opacity: 0.88,
     })));
@@ -1678,8 +2000,9 @@ const Models = (() => {
   }
 
   function markPickup(group, color) {
-    group.userData.beacon = pickupBeacon(color);
-    group.add(group.userData.beacon);
+    const b = pickupBeacon(color);
+    uref(group, 'beacon', b);
+    group.add(b);
   }
 
   let sheepProto = null;
@@ -1739,7 +2062,8 @@ const Models = (() => {
     return sheepProto.clone(false);
   }
 
-  function power(kind) {
+  const powerProtos = Object.create(null);
+  function buildPowerProto(kind) {
     const g = new THREE.Group();
     const conf = {
       shield: { color: 0xffe066, name: '相信光' },
@@ -1749,15 +2073,17 @@ const Models = (() => {
 
     if (kind === 'shield') {
       // 奶嘴护盾：金环 + 奶白底盘 + 粉色奶嘴头
-      g.add(mesh(new THREE.TorusGeometry(0.3, 0.08, 10, 24), T(0xffd93f), 0, 0, 0));
+      const goldT = T(0xffd93f);
+      g.add(mesh(new THREE.TorusGeometry(0.3, 0.08, 10, 24), goldT, 0, 0, 0));
       g.add(mesh(cyl(0.26, 0.26, 0.08, 20), T(0xfff6e3), 0, 0, 0));
       g.add(mesh(sph(0.14, 14, 12), T(0xff7bac), 0, 0.22, 0));
     } else if (kind === 'sprint') {
       // 奥利给火箭：红箭身 + 黄尖头 + 尾翼 + 尾焰
       const r = new THREE.Group();
+      const yellowMat = T(0xffd93f);
       r.add(mesh(cyl(0.16, 0.2, 0.6, 14), T(0xff5c3f), 0, 0, 0));
-      r.add(mesh(cyl(0.0, 0.16, 0.3, 14), T(0xffd93f), 0, 0.45, 0));
-      for (const s of [-1, 1]) r.add(mesh(box(0.06, 0.3, 0.22), T(0xffd93f), s * 0.2, -0.25, 0));
+      r.add(mesh(cyl(0.0, 0.16, 0.3, 14), yellowMat, 0, 0.45, 0));
+      for (const s of [-1, 1]) r.add(mesh(box(0.06, 0.3, 0.22), yellowMat, s * 0.2, -0.25, 0));
       r.add(mesh(cyl(0.12, 0.02, 0.3, 10), Basic(0xffb03f), 0, -0.45, 0));
       r.rotation.x = 0.5;
       g.add(r);
@@ -1768,8 +2094,24 @@ const Models = (() => {
       g.add(sheep);
     }
 
+    // 原型只建一次：静态同材质零件先合并、共享几何与材质，克隆实例零几何分配，彻底杜绝 power 的 GPU geometry 泄漏
+    mergeGroupMeshesByMaterial(g, { disposeSourceGeometry: true });
     markPickup(g, conf.color);
     const lb = label(conf.name, '#fff6e3', '#3a2b20', 1.1); lb.position.set(0, 0.95, 0); g.add(lb);
+    g.traverse(n => {
+      n.userData.sharedAsset = true;
+      if (n.material) {
+        const ms = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of ms) { m.userData.sharedMaterial = true; if (m.map) m.userData.sharedMap = true; }
+      }
+    });
+    return g;
+  }
+  function power(kind) {
+    if (!powerProtos[kind]) powerProtos[kind] = buildPowerProto(kind);
+    const g = powerProtos[kind].clone(true);
+    // clone() 的 userData 走 JSON 深拷贝，beacon 引用需重新指向克隆体内部的光柱 Group
+    g.userData.beacon = g.getObjectByName('__pickupBeacon') || null;
     return g;
   }
 
@@ -1843,7 +2185,7 @@ const Models = (() => {
     // 车顶标语（靠车头一侧，跑车顶时不挡视线）
     const lb = label(long ? '奶娃物流 · 加长' : '奶娃物流', '#fff6e3', '#3a2b20', 1.9);
     lb.position.set(0, 2.95, -(half - 0.8)); g.add(lb);
-    g.userData.sign = lb;
+    uref(g, 'sign', lb);
     // 车底接触阴影（低成本增强货车在沥青路面上的重量感）
     g.add(makeContactShadow('rect', 2.68, len + cabLength + 0.65, -cabLength * 0.5, 0.78));
     if (withRamp) {
@@ -1863,7 +2205,7 @@ const Models = (() => {
       }
       g.add(makeContactShadow('rect', rampWidth + 0.55, rampLength + 0.5, half + rampLength * 0.5, 0.52));
       const tip = label('斜坡↑', '#fff6d9', '#a8861f', 1.2); tip.position.set(0, 1.0, half + 2.8); g.add(tip);
-      g.userData.rampSign = tip;
+      uref(g, 'rampSign', tip);
     }
     return g;
   }
@@ -1912,10 +2254,10 @@ const Models = (() => {
     const lb = label('⚠️ 来车!', '#e83f35', '#fff8d6', 2.0);
     lb.position.set(0, 3.12, shortHalf + 0.55);
     g.add(lb);
-    g.userData.sign = lb;
-    g.userData.headlightMat = beamMat;
-    g.userData.strobeMat = strobeMat;
-    g.userData.headlightOrbs = orbs;
+    uref(g, 'sign', lb);
+    uref(g, 'headlightMat', beamMat);
+    uref(g, 'strobeMat', strobeMat);
+    uref(g, 'headlightOrbs', orbs);
     return g;
   }
 
@@ -1936,7 +2278,7 @@ const Models = (() => {
       fill.rotation.x = -Math.PI / 2;
       marker.add(outline, fill);
       truck.add(marker);
-      truck.userData.jumpMarker = marker;
+      uref(truck, 'jumpMarker', marker);
     }
     marker.position.set(0, truckGeometry.roofHeight + 0.018, z);
     marker.rotation.y = angle;
@@ -2066,7 +2408,7 @@ const Models = (() => {
         farHide.push(blade);
         group.add(blade, forecourtApron(mount.apronW, mount.apronD, mount.apronZ, mount.theme));
       }
-      group.userData.farHide = farHide;
+      uref(group, 'farHide', farHide);
       return group;
     }
     const g = new THREE.Group();
@@ -2303,7 +2645,7 @@ const Models = (() => {
       const shadow = makeContactShadow('round', 3.7, 3.3, 0.2, 0.48, -0.015, 0.25);
       // 保持 asset 位于 children[0]，确保 setStreetDetail 远近 LOD 正常切换
       group.add(asset, shadow);
-      group.userData.farHide = [shadow];
+      uref(group, 'farHide', [shadow]);
       group.userData.streetShadow = true;
       return group;
     }
@@ -2325,7 +2667,7 @@ const Models = (() => {
     const group = new THREE.Group();
     const shadow = makeContactShadow('round', 4.0, 3.6, 0.22, 0.44, 0.018, 0.28);
     group.add(asset, shadow);
-    group.userData.farHide = [shadow];
+    uref(group, 'farHide', [shadow]);
     group.userData.streetShadow = true;
     return group;
   }
@@ -2549,7 +2891,11 @@ const Models = (() => {
       const poolMesh = new THREE.Mesh(poolGeo, poolMat);
       poolMesh.position.set(0.63, 0.04, 0);
       lampFxProto.add(poolMesh);
-      lampFxProto.traverse(n => { n.userData.sharedAsset = true; });
+      lampFxProto.userData.lampDuskFx = true;
+      lampFxProto.traverse(n => {
+        n.userData.sharedAsset = true;
+        if (n.material) n.material.userData.sharedMaterial = true;
+      });
     }
     return lampFxProto.clone(true);
   }
@@ -2559,7 +2905,7 @@ const Models = (() => {
       const group = new THREE.Group();
       const fx = getLampDuskFx();
       group.add(asset, fx);
-      group.userData.farHide = [fx];
+      uref(group, 'farHide', [fx]);
       return group;
     }
     const g = new THREE.Group();
@@ -2867,7 +3213,7 @@ const Models = (() => {
       const group = new THREE.Group();
       const fx = getFountainWaterFx();
       group.add(asset, fx);
-      group.userData.farHide = [fx];
+      uref(group, 'farHide', [fx]);
       return group;
     }
     return mesh(cyl(1.24, 1.3, 0.28, 18).translate(0, 0.14, 0), L(0xb3b4a1), 0, 0, 0, false);
@@ -2921,23 +3267,32 @@ const Models = (() => {
     blanketCv.width = 256;
     blanketCv.height = 256;
     const bc = blanketCv.getContext('2d');
+    // 原 65,536 次字符串 rgba + fillRect 改为一次 ImageData 直写（612ms -> ~3ms，像素值完全等价）
+    const imgData = bc.createImageData(256, 256);
+    const pxBuf = imgData.data;
+    const colU = new Float32Array(256), colBaseA = new Float32Array(256);
     for (let x = 0; x < 256; x++) {
-      // u: 0 为贴近街道屋顶内缘，1 为远方外侧天际
       const u = x / 255;
-      const baseAlpha = THREE.MathUtils.smoothstep(u, 0.0, 0.11);
-      for (let y = 0; y < 256; y++) {
-        const v = y / 256;
-        const wave = 0.5 + 0.3 * Math.sin(v * Math.PI * 6 + u * 8) + 0.2 * Math.cos(v * Math.PI * 10 - u * 5);
+      colU[x] = u;
+      colBaseA[x] = THREE.MathUtils.smoothstep(u, 0.0, 0.11);
+    }
+    for (let y = 0; y < 256; y++) {
+      const v = y / 256;
+      const vp6 = v * Math.PI * 6, vp10 = v * Math.PI * 10;
+      const rowOff = y * 256 * 4;
+      for (let x = 0; x < 256; x++) {
+        const u = colU[x], wave = 0.5 + 0.3 * Math.sin(vp6 + u * 8) + 0.2 * Math.cos(vp10 - u * 5);
         const edgeFeather = THREE.MathUtils.smoothstep(u + (wave - 0.5) * 0.035, 0.01, 0.11);
-        const a = Math.min(1, Math.max(baseAlpha, edgeFeather));
+        const a = Math.min(1, Math.max(colBaseA[x], edgeFeather));
         const shade = 0.92 + 0.08 * wave;
-        const r = Math.round(255 * shade);
-        const g = Math.round(245 * shade);
-        const b = Math.round(225 * shade);
-        bc.fillStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
-        bc.fillRect(x, y, 1, 1);
+        const idx = rowOff + x * 4;
+        pxBuf[idx] = Math.round(255 * shade);
+        pxBuf[idx + 1] = Math.round(245 * shade);
+        pxBuf[idx + 2] = Math.round(225 * shade);
+        pxBuf[idx + 3] = Math.round(Number(a.toFixed(3)) * 255);
       }
     }
+    bc.putImageData(imgData, 0, 0);
     const blanketTex = new THREE.CanvasTexture(blanketCv);
     blanketTex.wrapS = THREE.ClampToEdgeWrapping;
     blanketTex.wrapT = THREE.RepeatWrapping;
@@ -3869,12 +4224,17 @@ const Models = (() => {
           p.y = ember ? (minY + Math.random() * 4.5) : (minY + 1.8 + Math.random() * 7.4);
           p.z = -52 - Math.random() * 8;
         }
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(p.rx, p.ry, p.rz);
-        if (ember) dummy.scale.set(p.scale * 0.55, p.scale * 0.55, p.scale * 2.1);
-        else dummy.scale.setScalar(p.scale);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
+        // three r128 makeRotationFromEuler('XYZ') 闭式矩阵 + 缩放直接写入 instanceMatrix 缓冲：
+        // 跳过 Euler→Quaternion→compose 两轮三角函数与 setMatrixAt 对象链，矩阵数值等价，CPU 减半
+        const rx = p.rx, ry = p.ry, rz = p.rz;
+        const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+        const t1 = cx * cz, n1 = cx * sz, i1 = sx * cz, r1 = sx * sz;
+        const scx = ember ? p.scale * 0.55 : p.scale, scy = scx, scz = ember ? p.scale * 2.1 : p.scale;
+        const arr = inst.instanceMatrix.array, off = i * 16;
+        arr[off] = (cy * cz) * scx; arr[off + 1] = (n1 + i1 * sy) * scx; arr[off + 2] = (r1 - t1 * sy) * scx; arr[off + 3] = 0;
+        arr[off + 4] = (-cy * sz) * scy; arr[off + 5] = (t1 - r1 * sy) * scy; arr[off + 6] = (i1 + n1 * sy) * scy; arr[off + 7] = 0;
+        arr[off + 8] = sy * scz; arr[off + 9] = (-sx * cy) * scz; arr[off + 10] = (cx * cy) * scz; arr[off + 11] = 0;
+        arr[off + 12] = p.x; arr[off + 13] = p.y; arr[off + 14] = p.z; arr[off + 15] = 1;
       }
       inst.instanceMatrix.needsUpdate = true;
     }
@@ -3913,7 +4273,7 @@ const Models = (() => {
     }
     const treeMat = applyWorldBend(
       new THREE.MeshLambertMaterial({ vertexColors: true }),
-      { wind: true, windAmp: 1.18 }
+      { wind: true, windAmp: 1.18, forestScroll: true }
     );
     const treeGeo = mergeStatic(treeParts, treeMat, { vertexColors: true }).geometry;
     for (const p of treeParts) p.geometry.dispose();
@@ -3935,7 +4295,7 @@ const Models = (() => {
     }
     const bushMat = applyWorldBend(
       new THREE.MeshLambertMaterial({ vertexColors: true }),
-      { wind: true, windAmp: 0.45 }
+      { wind: true, windAmp: 0.45, forestScroll: true }
     );
     const bushGeo = mergeStatic(bushParts, bushMat, { vertexColors: true }).geometry;
     for (const p of bushParts) p.geometry.dispose();
@@ -3979,13 +4339,11 @@ const Models = (() => {
     root.add(trees, bushes);
 
     const dummy = new THREE.Object3D();
-    let lastDist = NaN;
-    function update(distance) {
-      if (Math.abs(distance - lastDist) < 0.02) return;
-      lastDist = distance;
+    // 静态基准矩阵只写一次（对应 distance=0 位置）；循环位移改由顶点着色器 uForestScroll + mod 完成，CPU 每帧零矩阵运算、零 buffer 上传
+    (function initMatrices() {
       for (let i = 0; i < treeCount; i++) {
         const d = treeData[i];
-        const z = Z_MAX - ((d.baseZ - distance) % LOOP_LEN + LOOP_LEN) % LOOP_LEN;
+        const z = Z_MAX - ((d.baseZ % LOOP_LEN) + LOOP_LEN) % LOOP_LEN;
         dummy.position.set(d.x, -0.06, z);
         dummy.rotation.set(0, d.rotY, 0);
         dummy.scale.set(d.sx, d.sy, d.sz);
@@ -3993,9 +4351,10 @@ const Models = (() => {
         trees.setMatrixAt(i, dummy.matrix);
       }
       trees.instanceMatrix.needsUpdate = true;
+      trees.instanceMatrix.setUsage(THREE.StaticDrawUsage);
       for (let i = 0; i < bushCount; i++) {
         const d = bushData[i];
-        const z = Z_MAX - ((d.baseZ - distance) % LOOP_LEN + LOOP_LEN) % LOOP_LEN;
+        const z = Z_MAX - ((d.baseZ % LOOP_LEN) + LOOP_LEN) % LOOP_LEN;
         dummy.position.set(d.x, -0.08, z);
         dummy.rotation.set(0, d.rotY, 0);
         dummy.scale.set(d.sx, d.sy, d.sz);
@@ -4003,8 +4362,11 @@ const Models = (() => {
         bushes.setMatrixAt(i, dummy.matrix);
       }
       bushes.instanceMatrix.needsUpdate = true;
+      bushes.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    })();
+    function update(distance) {
+      forestScrollUniform.value = distance || 0;
     }
-    update(0);
 
     return { root, update };
   }
@@ -4020,9 +4382,9 @@ const Models = (() => {
     };
     const isWebGL2 = Boolean(renderer.capabilities && renderer.capabilities.isWebGL2);
     const makeMainRT = (w, h) => {
-      if (isWebGL2 && typeof THREE.WebGLMultisampleRenderTarget === 'function') {
+      if (isWebGL2 && msaaSamples > 0 && typeof THREE.WebGLMultisampleRenderTarget === 'function') {
         const msaa = new THREE.WebGLMultisampleRenderTarget(w, h, rtOpts);
-        msaa.samples = 4;
+        msaa.samples = msaaSamples;
         return msaa;
       }
       return new THREE.WebGLRenderTarget(w, h, rtOpts);
@@ -4037,9 +4399,47 @@ const Models = (() => {
 
     let width = 64, height = 64;
     let bloomW = 32, bloomH = 32;
-    let sceneRT = makeMainRT(width, height);
-    let bloomA = new THREE.WebGLRenderTarget(bloomW, bloomH, bloomOpts);
-    let bloomB = new THREE.WebGLRenderTarget(bloomW, bloomH, bloomOpts);
+    let msaaSamples = 2;
+    let sceneRT = null, bloomA = null, bloomB = null;
+    let reqW = 64, reqH = 64, reqDpr = 1;
+
+    function releaseTargets() {
+      if (sceneRT) sceneRT.dispose();
+      if (bloomA) bloomA.dispose();
+      if (bloomB) bloomB.dispose();
+      sceneRT = null; bloomA = null; bloomB = null;
+    }
+    function applySizes() {
+      width = Math.max(64, Math.floor(reqW * reqDpr));
+      height = Math.max(64, Math.floor(reqH * reqDpr));
+      bloomW = Math.max(32, Math.floor(width / 4));
+      bloomH = Math.max(32, Math.floor(height / 4));
+      sceneRT.setSize(width, height);
+      bloomA.setSize(bloomW, bloomH);
+      bloomB.setSize(bloomW, bloomH);
+      extractMat.uniforms.tDiffuse.value = sceneRT.texture;
+      compositeMat.uniforms.tDiffuse.value = sceneRT.texture;
+    }
+    function ensureTargets() {
+      if (sceneRT && bloomA && bloomB) return;
+      releaseTargets();
+      width = Math.max(64, Math.floor(reqW * reqDpr));
+      height = Math.max(64, Math.floor(reqH * reqDpr));
+      bloomW = Math.max(32, Math.floor(width / 4));
+      bloomH = Math.max(32, Math.floor(height / 4));
+      sceneRT = makeMainRT(width, height);
+      bloomA = new THREE.WebGLRenderTarget(bloomW, bloomH, bloomOpts);
+      bloomB = new THREE.WebGLRenderTarget(bloomW, bloomH, bloomOpts);
+      extractMat.uniforms.tDiffuse.value = sceneRT.texture;
+      compositeMat.uniforms.tDiffuse.value = sceneRT.texture;
+    }
+    function setMSAASamples(samples) {
+      const s = Math.max(0, Math.floor(Number(samples) || 0));
+      if (s === msaaSamples) return;
+      msaaSamples = s;
+      // 只换 MSAA 采样数时释放重建主 RT（尺寸参数保留），下次 render 惰性建目标
+      releaseTargets();
+    }
 
     const postScene = new THREE.Scene();
     const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -4049,7 +4449,7 @@ const Models = (() => {
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        tDiffuse: { value: sceneRT.texture },
+        tDiffuse: { value: null },
         uThreshold: { value: 0.84 },
         uKnee: { value: 0.22 },
       },
@@ -4101,8 +4501,8 @@ const Models = (() => {
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        tDiffuse: { value: sceneRT.texture },
-        tBloom: { value: bloomA.texture },
+        tDiffuse: { value: null },
+        tBloom: { value: null },
         uBloomStrength: { value: 0.34 },
         uDanger: { value: 0 },
         uOverdrive: { value: 0 },
@@ -4156,18 +4556,16 @@ const Models = (() => {
     postScene.add(quad);
 
     function resize(w, h, dpr = 1) {
-      const pw = Math.max(64, Math.round(w * dpr));
-      const ph = Math.max(64, Math.round(h * dpr));
+      reqW = w; reqH = h; reqDpr = dpr;
+      if (!sceneRT) return;
+      const pw = Math.max(64, Math.floor(w * dpr));
+      const ph = Math.max(64, Math.floor(h * dpr));
       if (pw === width && ph === height) return;
-      width = pw; height = ph;
-      bloomW = Math.max(32, Math.floor(pw / 4));
-      bloomH = Math.max(32, Math.floor(ph / 4));
-      sceneRT.setSize(width, height);
-      bloomA.setSize(bloomW, bloomH);
-      bloomB.setSize(bloomW, bloomH);
+      applySizes();
     }
 
     function render(activeScene, activeCamera, opts = {}) {
+      ensureTargets();
       const prevAutoClear = renderer.autoClear;
       renderer.autoClear = true;
       renderer.setRenderTarget(sceneRT);
@@ -4204,18 +4602,19 @@ const Models = (() => {
     }
 
     function dispose() {
-      sceneRT.dispose(); bloomA.dispose(); bloomB.dispose();
+      releaseTargets();
       quadGeo.dispose(); extractMat.dispose(); blurMat.dispose(); compositeMat.dispose();
     }
 
-    return { resize, render, dispose };
+    return { resize, render, dispose, release: releaseTargets, setMSAASamples };
   }
 
   return { naiwa, naiwaCosmetics, doubaoFallback, obstacle, bouncePad, truck, oncomingTruck, truckGeometry, markTruckJump, memeBall, coin, milkPowder, power, building, tree,
     flowerBed, bench, busStop, stall, crosswalk, lamp, gantry, fountain, garden, hedge, post, trackTexture, lawnTexture,
     sidewalkTexture, cloud, skyCloudCorridor, skyDome, hills, landmark, alleyFiller, backdropBuilding, parkTree, label, batchScenery,
     characterShadows, installStreetKit, installObstacleKit, setStreetDetail, installThanos,
-    applyWorldBend, setWorldBend, setWorldTime, setDuskGlow, initStudioEnv, getStudioEnv, postProcessor,
+    applyWorldBend, setWorldBend, setWorldTime, setDuskGlow, initStudioEnv, refreshStudioEnv, getStudioEnv, postProcessor, uref,
+    coinRenderSpec, powderRenderSpec, mergeGroupMeshesByMaterial,
     applyCharacterShader, shieldDome, speedLines,
     particleSystem, landingRings, ribbonTrail, ambientWeather, outskirtForest,
     T, L, P, Basic };

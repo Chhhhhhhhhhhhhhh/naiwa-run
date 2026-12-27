@@ -4,14 +4,14 @@
 
 **放学别走！躲过热梗障碍，甩开豆包老师，一路狂奔到天黑！**
 
-一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**新增 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速、每日导演单，以及 Windows / Android 安装包与游戏内自动更新！
+一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页！
 
-[![版本](https://img.shields.io/badge/版本-v1.7.0-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.8.0-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
 [![技术栈](https://img.shields.io/badge/Three.js-r128-3a2b20?style=for-the-badge)](https://threejs.org/)
-[![平台](https://img.shields.io/badge/平台-网页_·_Windows_·_Android-ff7bac?style=for-the-badge)](#-安装包官网与自动更新v170)
+[![平台](https://img.shields.io/badge/平台-网页_·_Windows_·_Android-ff7bac?style=for-the-badge)](#v180-perf)
 
 [**👉 在线试玩**](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/) 　|　 [**🏠 官方网站（实时更新）**](https://waitaoxiao985.github.io/naiwa-run-official/) 　|　 [**📦 版本记录 Releases**](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 
@@ -44,6 +44,98 @@
 | ![连击心流](screenshots/09-combo-flow.png) | ![奶瓶雨奖励关](screenshots/10-bottle-rain.png) |
 | **⚠️ 3000m 狂暴期：豆包老师扔粉笔** | **📸 一键生成战绩海报** |
 | ![老师扔粉笔](screenshots/11-chalk-overdrive.png) | ![战绩海报](screenshots/12-poster-share.png) |
+
+---
+
+<a id="v180-perf"></a>
+
+## 🚀 v1.8.0 流畅度与全平台性能大版本
+
+这一代把「跑起来不尖峰、不烫手、不假亮按钮」放在第一位：**赛道随机数消耗顺序、障碍布局、跑速与碰撞结果 100% 保持原样**，同种子挑战与 v1.7.0 完全兼容。内置可复现的独立性能基准脚本 `scripts/benchmark-perf.mjs`（不进默认 `npm test`），从冷启动、Draw Call、纯 JS 逻辑、4×CPU 帧率矩阵、超量资源回收与同种子回放逐项设硬卡点。
+
+### 1. 四档画质 + 三档帧率（设置面板或暂停页直接调）
+
+| 档位 | 渲染路径 | 天气粒子 | 角色边缘光 | 内部分辨率策略（像素预算约束） | 适合场景 |
+| :--- | :--- | :---: | :---: | :--- | :--- |
+| **🤖 自动 `auto`（默认）** | 按设备/渲染器初判档位，局内实测帧耗时静默自动升降（只调整内部分辨率与档位，绝不弹窗打扰） | 随当前档 | 随当前档 | 先调缩放再调档，好帧持续才恢复 | 所有玩家默认首选 |
+| **⚡ 流畅 `lite`** | 直渲（无 WebGL 后处理），DOM 轻量暗角 | 关 | 关 | 手机上限 PR 1.25 / 上限 1.15MP；桌面上限 PR 1.0 | 中低端安卓、核显本、SwiftShader/llvmpipe |
+| **✨ 标准 `standard`** | 直渲（无 Bloom 后处理），DOM 轻量暗角 | 开 | 开 | 手机上限 PR 1.45 / 上限 1.55MP；桌面上限 PR 1.25 / 2.2MP | 默认自动档的主落点，画质与帧率均衡 |
+| **💎 高画质 `high`** | 轻量 Bloom 后处理（多 pass 后处理渲染目标懒分配） | 开 | 开 | 手机上限 PR 1.85 / 上限 2.2MP；桌面上限 PR 2.0 / 3.4MP | 旗舰手机与独显电脑手动开启 |
+
+- **三档帧率上限**：`🍃 省电 30 FPS` / `✨ 标准 60 FPS`（默认锁稳 60）/ `🚀 高刷（跟随屏幕）`。采用**相位网格限帧**：在 75Hz / 90Hz / 100Hz 等非 60 整数倍屏幕上自动交替跳 1/2 帧，平均帧率真正贴近 60（旧阈值跳帧法在 90Hz 屏会掉到 45 FPS、75Hz 掉到 37.5 FPS）；跳过未到期 tick 时不更新 `lastTime`，下次 `dt` 累计完整物理时长，配合保留的 `1/120` 物理子步与 `dt≤0.05` 上限，跑速与物理轨迹不变。
+- **自动降质完全静默**：自动档调整时**不弹任何 toast**；设置页「画质预设」下方与暂停页显示**当前实际生效档位**（例如「当前生效：标准（自动）」）。
+- **性能监控浮层（默认关闭）**：在「设置 / 存档 → 性能监控浮层」勾选，或网址加 `?perf=1` 打开，实时显示 `FPS / P95 / 真实跨 pass Draw Call / 内部分辨率与倍率 / 当前档位`，每 250ms 脏比对刷新；默认不持久化开启（键 `naiwa-perf-hud` 默认 `'0'`）。旧键 `naiwa-gfx-bloom` 自动无损迁移（旧 `'1'`→`high`、旧 `'0'`→`lite`）。
+
+### 2. 离线量化 GLB 与「真预热 + 诚实进度」
+
+- **离线模型量化压缩（已提交静态产物，运行时零解码器、零构建）**：`street-kit.glb`、`obstacle-kit.glb`、`thanos-obstacle.glb` 经 `scripts/optimize-models.mjs` 仅做 `dedup` 与 `quantize`（`KHR_mesh_quantization`），合计体积 **4,979,324 → 3,313,876 bytes（-33.45%，省约 1.59 MiB）**；节点名、网格数、三角形数完全一致，`node scripts/optimize-models.mjs --check` 可随时校验。运行时解析后一次 CPU 反量化回标准局部坐标 Float32 并合并共享材质（格子铁箱、快递箱、弹垫、皮肤饰品与道具原型合批），角色与主模型 GLB 原样保留。
+- **t≈0 并行拉取 + 按材质隔离真预热**：`boot.js` 在页面脚本最早阶段即并发 `fetch` 全部 5 个 GLB 存为内存缓冲，`GLTFLoader.parse` 直接消费不再串行排队（不再受外部 Google Fonts 样式表阻塞）；字体延后至空闲加载。GPU 预热阶段把池对象、奶瓶实例化变体、路灯黄昏 Shader、角色蒙皮与后处理 Shader **按材质逐个隔离到小场景**（灯光数量与雾参数与真实场景完全一致，确保 program cache key 相同），**每帧只跑 ≤2 个材质的小批**，让 ANGLE 并行编译跨 rAF 帧铺开，不整屏提前渲染未编译场景。完成后非 Bloom 档立即释放后处理 RenderTarget 显存（保留已编译 program 缓存），切档或自动升档不再触发编译尖峰。
+- **零假就绪窗口**：`#btn-start` 初始即 `disabled`，在 `bootReady` 之前全程显示真实百分比与阶段文案（`加载中 xx%`），只有全部资产与 GPU 预热完成后才变成可点的「开跑」。实测 `v1.7.0` 按钮在脚本交接时就会亮成「开跑」可点、点了又被弹回，产生数秒级假就绪窗口；v1.8.0 将其彻底归零。
+
+### 3. 奶瓶实例化合批、克隆引用与泄漏根治
+
+- **奶瓶 / 奶粉 InstancedMesh 合批**：逻辑层 `position / rotation / visible` 与碰撞、磁吸轨道仍由原对象照常驱动（不碰玩法），GPU 层合并进 **3 个奶瓶 + 2 个奶粉 InstancedMesh（含描边与浮动旋转，闭式矩阵直写 CPU 几乎零开销）**，把原先约 **135–190 次奶瓶相关 Draw** 压到 **最多 5 次 Draw**，外观一致。
+- **克隆引用地雷根治（`userData` 序列化）**：three.js r128 的 `Object3D.copy()` 会对 `userData` 执行 `JSON.parse(JSON.stringify(...))`。之前我们把 `farHide` 节点数组、`headlightMat` 材质、`beacon` 节点等放进 `userData`，每次 `.clone()` 街景/货车/道具都会触发整棵子树与贴图 `toJSON → canvas.toDataURL()`（秒级冷启动/运行时卡顿），且克隆后的引用退化成死 JSON、`farHide` 远景隐藏根本没作用在真子节点上！现已改为**非枚举引用 + 克隆后按子树映射重绑**，`userData` 只含可序列化纯数据，既消掉巨额 base64 序列化，又恢复了克隆模型的远景 LOD 与灯具/车灯控制。
+- **池上限与材质回收**：各类对象池设硬上限（奶瓶 320 / 奶粉 96 / 道具 12 / 弹垫 10 / 货车 8 / 其他障碍每键 22，街景池每键上限 24），超出安全释放；所有原型材质与共享贴图显式标记防误销毁，修复 Sprite 共享 geometry 被连带释放与道具几何体只进不出问题。
+- **纯逻辑 CPU 热点优化**：删除每帧读 `renderer.domElement.clientHeight` 引发的强制同步重排（改用缓存视口高度）；连击 `dataset`、倍率进度条宽度与倒计时文本全部改为**脏检查写入**；磁吸查询只在 `z∈(0,96)` 窗口内执行；粒子/天气欧拉矩阵闭式直写；生产默认关闭 `renderer.debug.checkShaderErrors` 同步链接日志阻塞（调试可加 `?shaderdebug=1`）；后处理渲染目标懒分配并在直渲档释放。
+
+### 4. 同环境实测前后对比（真实数据，含诚实备注）
+
+> **测试环境**：Ryzen 7 7435H + RTX 4060 Laptop（ANGLE D3D11 硬件后端）、Playwright Chromium 无头模式、本地 HTTP 静态服务。
+> Draw Call 按 `renderer.render` 包装器以每 pass 增量跨 pass 累加（包含后处理全部 pass），每组先在当前预设热到 program 数稳定后再采 60 个渲染帧；帧率对比强制**双方锁原生 `pixelRatio = 1.0`（内部缓冲 `1280×800`）**、关闭自动降清晰度。由 `node scripts/benchmark-perf.mjs --with-v170-replay` 直接对 `v1.7.0` git tag 实测生成，**13/13 项硬卡点全部 PASS**。
+
+| 指标 | v1.7.0 | v1.8.0 | 变化 |
+| :--- | ---: | ---: | :--- |
+| **假就绪可点窗口**（按钮亮「开跑」但内部未就绪；3 次独立全新浏览器进程取中位数） | 极冷首轮 **8,696 ms**（范围 7.58–9.16s）<br>暖缓存 **2,682 ms** | **0 ms**（按钮首次可用 = `bootReady` 同一时刻） | **彻底归零** |
+| **GLB 首次请求发起时间**（中位数） | 极冷首轮 8.24s / 暖缓存 2.00s | **1.03s / 0.45s** | 提前 **约 4.4–8 倍** |
+| **暖缓存真就绪 `bootReady`**（中位数，含全材质预热） | 3.08s | **2.96s** | 更快且局内免首遇编译 |
+| **暖缓存最长单长任务**（中位数） | 768 ms | **424 ms** | **−45%** |
+| **三个量化 GLB 下载字节合计** | 4,979,324 B | **3,313,876 B** | **−33.45%（少 1.67 MB）** |
+| **跨 pass Draw Call：首页菜单**（同场景同步进） | 105.2 | **55.3** | **−47.4%** |
+| **跨 pass Draw Call：50m 街景**（standard 对比 Bloom OFF） | 549.0 | **276.0** | **−49.7%** |
+| **跨 pass Draw Call：包裹风暴 P3 峰值** | 615.4 | **275.7** | **−55.2%** |
+| **8 个局内场景平均 Draw 总和**（standard 对比 Bloom OFF） | 3,612.8 | **1,763.6** | **−51.2%** |
+| **纯 JS 非渲染 `loop` 耗时 @4× CPU**（关渲染同场景高密度事件） | 均值 6.78 / P95 11.1 / P99 13.3 ms | **均值 2.52 / P95 3.7 / P99 6.9 ms** | 均值 **−63%**、P95 **−67%** |
+| **纯 JS 非渲染 `loop` 耗时 @1× CPU** | 均值 0.84 / P95 1.6 ms | **均值 0.33 / P95 0.5 ms** | 均值 **−61%** |
+| **4× CPU 实渲染帧率 @50m 直渲档**（双方原生 PR 1.0、1280×800） | 8.7 FPS / P95 165.3 ms | **25.2 FPS / P95 50.7 ms** | FPS **≈2.9×**，P95 **−69%** |
+| **4× CPU 实渲染帧率 @50m Bloom 档**（双方 `high`/Bloom ON、原生 PR 1.0） | 12.0 FPS / P95 100.9 ms | **26.0 FPS / P95 49.7 ms** | FPS **≈2.2×**，P95 **−51%** |
+| **4× CPU 实渲染帧率 @包裹风暴峰值 Bloom**（原生 PR 1.0） | 8.6 FPS / P95 138.1 ms | **18.4 FPS / P95 68.3 ms** | FPS **≈2.1×**，P95 **−51%** |
+| **超预热 20 个道具生成+渲染后 GPU 几何增量** | **+80**（释放后仍 354 不回落） | **0**（生成与回收前后完全持平，池内 ≤12） | **泄漏根治** |
+| **5 轮跨里程 + 事件压力循环后 GPU 资源** | 池持续膨胀 | `geometries / textures / programs` **零增长**，所有池键 ≤ 硬上限 | **有界平台** |
+| **桌面 1920×1080 内部分辨率（DPR 1）** | 被旧像素公式压到 PR **0.776**（1490×838 模糊拉伸） | **PR 1.000（原生 1920×1080）** | **清晰度反升** |
+| **桌面 1920×1080（DPR 1.5 即 150% 缩放）`high`** | 被像素上限压低 | **PR 1.28（内部 2458×1382）+ Bloom** | 超原生采样 |
+| **手机 360×800 DPR3 触屏 ~50m 开局 Draw** | 371（Bloom 默认策略波动） | **`lite` 215.9 / `standard` 225.0 / `high` 230.4** | Draw **约减半**，且 `standard` 内部缓冲达 `522×1160` |
+
+> **诚实备注（不藏短板）**：
+> 1. **极冷首轮（全新浏览器配置、显卡驱动磁盘缓存全空）的就绪耗时**：v1.7.0 中位 10.80s，v1.8.0 中位 11.36s——二者都被本机全新 `WebGLRenderer` 创建与 PMREM 环境图首次驱动编译支配（极冷首轮最长单任务分别为 3.57s 与 2.93s）。v1.8.0 故意多花零点几秒在 `#boot-backdrop` 进度页背后把材质编译真做完，换来的是**假就绪窗口为 0、开跑后首见材质不再爆 P99 尖峰**。日常第二次及以后打开（暖驱动缓存）稳定在 ~3s 内就绪。
+> 2. v1.7.0 在同场景 Draw 采样中因开启自动降清晰度，部分场景内部缓冲被压到 `832×520`（PR≈0.65，只有 42% 像素）；Draw Call 数不受分辨率影响故保留作场景规模对照，**所有帧率/帧时间对照均已强制双方原生 `pixelRatio=1.0`**。
+> 3. 4× CPU 为 CDP 对渲染主线程的节流模拟，用于横向比较优化幅度；中低端 Android（如骁龙 665–695）实际帧率与发热表现受具体 WebView 版本与 GPU 驱动影响，以实机为准。手机 SwiftShader / llvmpipe 等纯软渲染器会自动识别进入 `lite`。
+
+### 5. Q5 零改动承诺：同种子回放与 `v1.7.0` 逐项一致
+
+基准内置硬卡点：用 `?seed=20261227` 跑 **3600 个固定 `1/60` 步长（60 秒）+ 固定输入编排**，配合非致命死亡结算桩让角色全程保持 `play` 推进（零空转：3600/3600 步全部处于活跃游玩，累计推进 523.1m，真实处理数千次障碍碰撞分支与追逐状态）。每 30 步对 `state / distance / score / coins / rngState / lane / px / py / 未销毁对象数` 做 FNV-1a 滚动哈希，结束时再对全部未销毁障碍与收集品的 `trackPos / wx / resolved` 布局做哈希：
+
+- 连续两遍独立回放结果 **100% 完全一致**；
+- 与从 **`git tag v1.7.0` 原样解包**出来的旧版本跑相同输入的结果 **100% 完全一致**（本轮滚动状态哈希 `0382639e`）。
+
+这从实测上证明了优化没有改变赛道 RNG 消耗顺序、障碍生成布局、物理跑速或碰撞结果，好友同种子挑战与历史最佳纪录完全保值。
+
+### 6. 触控、Android 原生与桌面体验升级
+
+- **触屏跟手修复**：暂停恢复或祝福三选一关闭后手指未抬起，移动手指即可自动找回主触点锚点（自动标记已滑防止误判跳）；双指/多指触控主指抬起时自动由剩余手指无缝接管；滑动阈值按屏幕短边自适应（`20–34px`）；监听 `(pointer: coarse)` 变化（折叠屏开合、触屏笔记本插拔鼠标自动切换触屏模式与重算内部分辨率）；震动优先走原生 `NaiwaPlatform.vibrate`。新手引导与手柄提示按「上一次输入设备」切换文案；无手柄时手柄轮询降为 1 秒一次省电。
+- **Android 硬件返回键**（原生层直接调 JS `__naiwaNativeBack()`，**绝不 `finish()` 杀 WebView**）：
+
+| 当前界面 | 按返回键行为 |
+| :--- | :--- |
+| 跑酷中 `play` | 自动暂停（弹出暂停面板） |
+| 暂停中 `pause` | 继续游戏 |
+| 设置 / 商店 / 成就 / 更新 / 查岗等弹窗、结算页、首页二级弹窗 | 关闭最上层弹窗或退回首页菜单 |
+| 首页菜单 `menu`（无弹窗） | 原生 `moveTaskToBack(true)` 把任务退到后台（保留现场与 WebView，下次回来秒续，不销毁重载） |
+
+  > 死亡过场 `dying` 与祝福选择 `draft` 中拦截返回键（防止跳过选卡或卡进异常状态）。系统侧配合 `naiwa-app-state` 生命周期事件：退后台自动暂停对局、刷盘全部存档并挂起音频，回前台恢复音频与计时基准。
+- **Android 更新与系统体验**：APK 下载支持 **`Range` 断点续传**（中断保留 `.part` 文件，下次续传，网络恢复后继续；完整性失败首重试自动从头下载，全文件重验 SHA-256 / 包名 / `versionCode` / 签名证书指纹）；检测移动计费网络 `metered` 时显示流量提醒；深色固定非 DayNight 主题与深色系统栏样式（白图标，浅色模式下不翻车）、补齐 `ACCESS_NETWORK_STATE`、关闭 `allowBackup`。
+- **Windows 桌面端**：加载期暂时关闭后台节流加速启动，检测到「开跑」按钮真就绪后恢复 `backgroundThrottling(true)` 后台省电；若 WebGL 初始化失败，失败页除「重试」外额外提供**「兼容模式（软渲染）」**，在桌面端通过 `app.relaunch` 带 `--software-webgl`（ANGLE SwiftShader）重启并自动进 `lite` 档。
+- **网页在线更新（Q9 绝不自动跳页）**：发现新版本**永不未经点击自动刷新或跳页**（对局中与菜单中都只亮右下角胶囊提示，文案标明版本号），玩家手动点胶囊后才先刷盘存档（`flushSave`）再携带 `_v=` 参数跳转一次；远端版本不高于本地版本时（含缓存防倒退命中旧版本）**胶囊绝不显示、也绝不执行降级跳转**。页面切后台或窗口失焦时自动暂停逻辑与渲染并挂起音频，恢复时重置帧间隔基线，彻底消除切回标签页后「时间瞬移」或连发大帧。
 
 ---
 
@@ -203,9 +295,9 @@
 ## 📱 手机端极致适配
 
 - **真安全区覆盖**：`viewport-fit=cover` + `env(safe-area-inset-*)` 刘海、灵动岛、底部 Home 横条全面避让；动态视口 `100dvh` 防地址栏伸缩裁切。
-- **手势体验**：单指不抬手连续滑动（锚点跟随手指重置）、双指互不抢控制、点按即跳、触控目标 ≥42–44px（符合移动端触达规范）、防双击缩放、防下拉刷新、防长按弹窗。
+- **手势体验**：单指不抬手连续滑动（锚点跟随手指重置）、双指互不抢控制、暂停/选卡恢复后手指未抬起自动找回锚点、主指抬起剩余手指无缝接管、阈值随屏幕短边自适应、点按即跳、触控目标 ≥42–44px（符合移动端触达规范）、防双击缩放、防下拉刷新、防长按弹窗；自动识别物理粗指针 `(pointer: coarse)` 动态切换横竖镜头。
 - **全尺寸排版**：适配 iPhone SE（320×568）到 Pro Max，支持手机竖屏与横屏；横屏/矮屏下结算与暂停页**免滚动完整显示**；商店 3D 试衣间全屏模式无背景首页文字遮挡，竖屏镜头自动拉远容下完整展台。
-- **性能与稳定性**：手机默认关闭辉光（暂停菜单可一键切回高画质），运行中内置**动态内部分辨率调节**稳帧率；模型对象池化 + 开局预编译材质减少首遇卡顿；切后台自动暂停并挂起音频，回来点继续自动恢复声音。
+- **性能与稳定性**：默认「自动」档按设备初判（手机 `standard`、软渲染 `lite`）并先调分辨率再调档静默稳帧；四档画质与省电 30 / 标准 60 / 高刷帧率可选，完整说明见上方「[v1.8.0 流畅度与全平台性能大版本](#v180-perf)」。奶瓶实例化合批与全材质预热大幅降低首遇尖峰，Android 硬件返回键与原生前后台挂起/恢复完整接入。
 
 ---
 
@@ -221,8 +313,8 @@
 | 平台 | 检查与更新方式 |
 | :--- | :--- |
 | **Windows** | Electron 客户端启动 6 秒后自动检查 GitHub Releases 的 `latest.yml`，之后每 15 分钟 / 窗口回到前台超 5 分钟再查；发现新版默认后台静默下载（可在更新弹窗关闭自动下载），下载校验完成后顶部胶囊与弹窗出现「立即重启并更新」，退出时也会自动安装（`autoInstallOnAppQuit`）。退出安装前会等待存档刷盘完成 |
-| **Android** | 启动 8 秒后及每 20 分钟（可见时）并发拉取双静态更新通道；发现 `versionCode` 更高的新版后点「立即下载并安装」→ 应用内下载（进度/取消）→ 校验 **SHA-256 + 包名 + versionCode + 签名证书指纹** → 自动拉起系统安装器覆盖升级。首次需在系统设置允许“安装未知应用”，授权返回后自动继续；系统安装器仍需你点一下确认（安卓不允许静默安装 APK） |
-| **网页在线版** | 主页空闲时发现新版自动带 `_v=` 参数刷新一次（同一版本只自动刷一次，绝不循环）；正在跑酷时只在顶部显示「新版本已就绪 · 本局后更新」，绝不打断游戏；更新源不可达时静默回退缓存，不影响离线开跑 |
+| **Android** | 启动 8 秒后及每 20 分钟（可见时）并发拉取双静态更新通道；发现 `versionCode` 更高的新版后点「立即下载并安装」→ 应用内下载（进度/取消，**支持 Range 断点续传**，移动计费网络显示流量提醒）→ 校验 **SHA-256 + 包名 + versionCode + 签名证书指纹** → 自动拉起系统安装器覆盖升级。首次需在系统设置允许“安装未知应用”，授权返回后自动继续；系统安装器仍需你点一下确认（安卓不允许静默安装 APK） |
+| **网页在线版** | **v1.8.0 起永不未经点击自动跳页**：并发双通道发现远端版本严格高于本地时只亮更新胶囊（对局中显示「本局后点此更新」，菜单显示「点此更新」）；玩家手动点击后先刷盘存档再带 `_v=` 参数跳转一次（同一版本绝不循环跳页）；远端版本不高于本地时不显示胶囊、也不执行跳转；更新源不可达时静默回退缓存，不影响离线开跑 |
 
 > **更新数据源**：优先并发读取源码仓库 `release-meta` 分支的静态 `update.json` 与官网镜像 `data/update.json`（均带 CORS、不消耗匿名 GitHub API 额度，缓存按客户端抓取时间 `fetchedAt` 防倒退）；旧缓存 <24h 可防 CDN 回退，断网 <7 天可回退显示。发版由 GitHub Actions 以 tag 触发构建，**先在草稿 Release 上传齐全并校验 `latest.yml` / `update.json` 后一次原子公开并设为 latest**，所以 `releases/latest/download/...` 永久链接和旧版客户端自动更新不会遇到构建期 404。
 
@@ -262,17 +354,28 @@ python -m http.server 8080
 | `target` | `?seed=123456&target=888` | 配合 `seed` 设定好友目标成绩，用于实时比分差与结算胜负判定 |
 | `start` | `?start=3000` | 空降调试起点米数（调试模式不写最佳纪录、成就与商店奶瓶，不影响正常存档） |
 | `mode` | `?mode=classic` / `?mode=director` | 显式指定本局模式（`seed` 挑战链接始终优先强制经典规则） |
+| `perf` | `?perf=1` | 临时打开左上角性能监控浮层（FPS / P95 / 跨 pass Draw Call / 内部分辨率） |
+| `shaderdebug` | `?shaderdebug=1` | 开发排障：打开 three.js 同步 Shader 编译/链接日志校验（平时默认关闭以加速启动） |
 
 **安装包构建与测试命令**（Node 24；安卓需 JDK 21 与 Android SDK 37）：
 
 ```bash
 npm install
-npm test                       # 84+ 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
-node scripts/run-browser-tests.mjs   # Playwright：导演玩法 40 项 + 网页更新 6 项
-npm run sync:version -- --tag v1.7.0   # 同步 package.json / version.json / version.js
+npm test                       # 109 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
+node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
+node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
+node scripts/run-browser-tests.mjs       # Playwright：导演玩法 41 项 + 网页更新 8 项（含防降级）
+npm run sync:version -- --tag v1.8.0     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.8.0 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
+node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
+node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
+node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）
 npm run build:win             # Windows NSIS 安装包（dist-desktop/）
+node tests/desktop-packaged-smoke.mjs   # 对 win-unpacked 与静默安装的 NSIS 安装包做实机冒烟
 npm run cap:sync              # 复制网页资源到 mobile-dist、cap sync 并打安卓补丁
 ```
+
+> 性能基准报告默认输出到已被 `.gitignore` 忽略的 `artifacts/performance/`（JSON 原始数据 + Markdown 报告），可通过 `--out <目录>`、`--baseline <json>`、`--no-baseline` 调整。请勿在基准运行时同时跑安装包构建或其他浏览器测试，以免污染帧耗时采样。
 
 ---
 
@@ -283,27 +386,28 @@ npm run cap:sync              # 复制网页资源到 mobile-dist、cap sync 并
 - **前端**：原生 HTML / CSS / JavaScript，字体使用 ZCOOL KuaiLe（加载失败自动回退系统字体），纯静态可部署到 GitHub Pages。
 
 ```text
-index.html        页面入口、HUD、连击/挑战角标、菜单/商店/成就/海报/结算弹窗
-boot.js           菜单首屏启动、赛道加载与失败重试
-game.js           状态机、主循环、物理碰撞、种子生成、连击/擦身/奶瓶雨/粉笔/挑战/海报逻辑
+index.html        页面入口、HUD、连击/挑战角标、菜单/商店/成就/海报/结算弹窗、画质/帧率设置项与性能 HUD 容器
+boot.js           t≈0 并行 GLB 预取、诚实百分比进度与「开跑」解锁控制、字体空闲加载、软渲染兼容入口
+game.js           状态机、相位网格限帧主循环、物理碰撞、种子生成、奶瓶实例化与池管理、材质隔离真预热、原生生命周期/返回键桥
 shop.js           奶瓶商店（购买/升级、消耗品携带、装扮特权数据与 3D 试衣间交互）
 achievements.js   60 项热梗成就、10 阶段位、图鉴与浮动解锁队列
 audio.js          WebAudio 合成音效、BGM 调度、语音解码播放与多控件音量同步
-models.js         程序化模型、货车/障碍造型、粒子/拖尾/护盾光罩与街景组件
+models.js         程序化模型、GLB 量化反量化烘焙与共享材质合并、非枚举克隆引用重绑、懒分配后处理与天气/树林实例化
 home-stage.js     首页动态舞台与商店 3D 试衣间镜头系统
 style.css         视觉样式、动画、海报弹窗与全尺寸移动端适配
 director-core.js  v1.7.0 导演玩法纯函数核心（事件调度/6事件晶格/技能/祝福/每日任务，零 DOM 依赖）
 track-safety.js   v1.7.0 铁箱可达性时间分层 BFS 与四层安全走廊过滤
+perf-policy.js    v1.8.0 画质四档预设表、像素预算内部分辨率公式、初始档位选择与自动升降质纯函数控制器（UMD）
 save-system.js    v1.7.0 版本化存档码(NW2)/校验/事务导入导出/撤销/备份自愈
 director.js       v1.7.0 导演玩法桥接层（DOM/抽卡弹层/影子模型/查岗立牌/设置与存档迁移 UI）
-platform.js       v1.7.0 跨平台桥（Web / Electron / Capacitor Android）
-update-client.js  v1.7.0 多端实时更新客户端（双静态通道择优/防倒退缓存/安全刷新/下载校验）
+platform.js       v1.7.0+ 跨平台桥（Web / Electron / Capacitor Android、震动与 AppInfo）
+update-client.js  多端实时更新客户端（双静态通道择优/防倒退缓存/下载续传与 metered 提示；Web 只手动跳转绝不自动跳页）
 version.json|js   版本与 versionCode 单一来源（由 scripts/sync-version.mjs 生成）
 desktop/          Electron 主进程、preload 安全桥、127.0.0.1 本地 HTTP、自动更新状态机与图标
 android/          Capacitor 9 Android 工程（含自研 NaiwaNative 更新插件）
 mobile-plugin/    NaiwaNative 插件 Java 源码、幂等补丁脚本与图标/启动图生成器
 website/          v1.7.0 官方网站静态源码（放学黑板报风格，双通道实时数据）
-scripts/          版本同步、安卓同步、更新清单、原子发布、官网部署与测试运行脚本
+scripts/          版本同步、GLB 离线量化(optimize-models)、独立性能基准(benchmark-perf)、安卓同步、更新清单、原子发布与测试脚本
 tests/            Node 单测、安卓契约、Playwright 浏览器实测与打包/模拟器冒烟脚本
 .github/workflows/release-packages.yml  Windows + Android 云端构建、冒烟、原子发版流水线
 assets/           GLB 模型、海报素材与 voice/ 离线配音

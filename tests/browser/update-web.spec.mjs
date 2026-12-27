@@ -133,16 +133,31 @@ async function main() {
     assert.equal(capsuleVisible, true, 'capsule should show ready version during play');
     results.push('mid-run deferred with capsule');
 
-    // 4) Return to menu => reloads once with _v=9.9.9, then reloadedFor prevents loop and shows prompt
+    // 4) Q9: Return to menu => NEVER auto-navigate even after 3s+; capsule shows prompt; manual click updates once, no loop
     await page.evaluate(() => { window.__testGameState = 'menu'; });
-    await page.waitForFunction(() => location.search.includes('_v=9.9.9'), null, { polling: 200, timeout: 8000 });
+    assert.equal(await page.evaluate(() => window.UpdateClient.getState().remoteVersion), '9.9.9');
+    await page.waitForTimeout(3200);
+    assert.ok(page.url().includes('test=1') && !page.url().includes('_v='), `menu must NOT auto-navigate, got ${page.url()}`);
+    const promptCapsule = await page.evaluate(() => {
+      const el = document.getElementById('update-capsule');
+      return !el.classList.contains('hidden') && el.textContent.includes('点此更新');
+    });
+    assert.equal(promptCapsule, true, 'menu capsule should show click-to-update prompt');
+    results.push('menu never auto-reloads, shows click prompt');
+
+    const navPromise = page.waitForURL(u => u.searchParams.get('_v') === '9.9.9' && u.searchParams.get('test') === '1', { timeout: 45000 });
+    await page.evaluate(() => document.getElementById('update-capsule').click());
+    await navPromise;
     const firstNavUrl = page.url();
-    // Simulate second check while cached HTML is still 1.7.0 (reloadedFor === 9.9.9 in sessionStorage)
-    await page.waitForFunction(() => window.UpdateClient && window.NaiwaGameBridge, null, { polling: 200, timeout: 20000 });
-    await page.evaluate(() => { window.__testGameState = 'menu'; window.UpdateClient.checkNow({ manual: false }); });
-    await page.waitForTimeout(2500);
-    assert.equal(page.url(), firstNavUrl, 'must NOT loop reload for same remote version');
-    results.push('single reload with _v then stops loop');
+    await page.waitForFunction(() => window.UpdateClient && document.documentElement.classList.contains('game-mounted'), null, { polling: 200, timeout: 60000 });
+    await page.evaluate(() => {
+      window.__testGameState = 'menu';
+      window.NaiwaGameBridge = { getState: () => window.__testGameState };
+      window.UpdateClient.checkNow({ manual: false });
+    });
+    await page.waitForTimeout(3200);
+    assert.equal(page.url(), firstNavUrl, 'after manual update navigation, cached page must NOT auto-reload loop');
+    results.push('manual click navigates once and never auto-loops');
 
     // 5) Forged manifest pointing to evil domain rejected
     await page.evaluate(() => { localStorage.removeItem('naiwa-last-manifest'); });
@@ -151,6 +166,21 @@ async function main() {
     await page.evaluate(() => window.UpdateClient.checkNow({ manual: false }));
     assert.notEqual(await page.evaluate(() => window.UpdateClient.getState().remoteVersion), '8.0.0');
     results.push('forged URL rejected');
+
+    // 5b) Remote older than local app (e.g. remote 1.7.0 while local 1.8.0) -> never show capsule and never navigate to _v
+    await page.evaluate(() => { localStorage.removeItem('naiwa-last-manifest'); });
+    modeA = { status: 500, body: null };
+    modeB = { status: 200, body: validManifest('1.7.0') };
+    await page.evaluate(() => window.UpdateClient.checkNow({ manual: false }));
+    await page.waitForTimeout(300);
+    const oldCapsuleHidden = await page.evaluate(() => document.getElementById('update-capsule').classList.contains('hidden'));
+    assert.equal(oldCapsuleHidden, true, 'remote 1.7.0 must NOT show update capsule on newer local 1.8.0');
+    const urlBeforeOldClick = page.url();
+    await page.evaluate(() => document.getElementById('update-capsule').click());
+    await page.waitForTimeout(400);
+    assert.equal(page.url(), urlBeforeOldClick, 'must never navigate to older _v on downgrade remote');
+    await page.keyboard.press('Escape').catch(() => {});
+    results.push('older remote version never shows capsule or downgrades');
 
     // 6) Desktop bridge simulation in fresh context (NaiwaDesktop injected via addInitScript)
     modeA = { status: 500, body: null }; modeB = { status: 500, body: null };

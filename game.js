@@ -1,8 +1,20 @@
 /* 奶娃快跑 · three.js 3D 主逻辑（地铁跑酷式 · 大众化热梗） */
 const stage = document.getElementById('stage');
-const handheld = window.matchMedia('(pointer: coarse)').matches;
-const renderer = new THREE.WebGLRenderer({ antialias: !handheld, powerPreference: 'high-performance' });
+let handheld = window.matchMedia('(pointer: coarse)').matches;
+const coarseMediaQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+const renderer = (() => {
+  try {
+    return new THREE.WebGLRenderer({ antialias: !handheld, powerPreference: 'high-performance' });
+  } catch (err) {
+    try { window.dispatchEvent(new CustomEvent('naiwa-boot-failed', { detail: { message: String(err && err.message || err) } })); } catch (e) {}
+    throw err;
+  }
+})();
 renderer.shadowMap.enabled = false;
+renderer.info.autoReset = false;
+// 生产默认关闭同步 shader info log 查询（three r128 默认 true 会在每次 linkProgram 后立即 getProgramInfoLog 串行阻塞主线程）；
+// 排查着色器问题时可用 ?shaderdebug=1 临时打开严格校验
+renderer.debug.checkShaderErrors = /[?&]shaderdebug=1/.test(location.search);
 renderer.domElement.id = 'game';
 stage.insertBefore(renderer.domElement, stage.firstChild);
 Models.initStudioEnv(renderer);
@@ -71,13 +83,23 @@ const challengeState = {
   seed: CHALLENGE_PARAMS.seed,
   target: CHALLENGE_PARAMS.target || 0,
 };
+let lastInputTouch = false;
 const haptic = pattern => {
   if (typeof DirectorSys !== 'undefined' && !DirectorSys.hapticsEnabled()) return;
-  if (handheld && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+  if (!(handheld || lastInputTouch)) return;
+  try {
+    if (window.NaiwaPlatform && typeof window.NaiwaPlatform.vibrate === 'function') {
+      const r = window.NaiwaPlatform.vibrate(pattern);
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+      return;
+    }
+  } catch (e) {}
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try { navigator.vibrate(pattern); } catch (e) {}
   }
 };
 let activeTouch = null;
+lastInputTouch = window.matchMedia('(pointer: coarse)').matches;
 
 const LANE_X = [-2.4, 0, 2.4];
 const GRAVITY = 26, JUMP_V = 8.4;
@@ -178,28 +200,159 @@ const CAPTURE_LIFT = 2.7;
 const CAPTURE_WALK = 3.8;
 const CAPTURE_GAP_X = 0.5, CAPTURE_GAP_Z = 0.92; // 老师站位，留出空隙避免手臂穿模
 const captureElapsed = () => CAPTURE_TOTAL - G.deadTimer;
-const STREET_DETAIL_DISTANCE = handheld ? 30 : 40;
+function streetLodDistance() { return (handheld ? 30 : 40) * (tierCfg ? tierCfg.lodScale : 1); }
 const chaseTrail = [{ distance: 0, x: 0, y: 0 }];
 
 const safeStoreGet = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
 const safeStoreSet = (key, val) => { try { localStorage.setItem(key, val); } catch (e) {} };
-let bloomEnabled = (() => {
-  const saved = safeStoreGet('naiwa-gfx-bloom');
-  return saved !== null ? saved === '1' : !handheld;
-})();
-const gfxToggleBtn = document.getElementById('btn-gfx-toggle');
-function syncGfxToggleUI() {
-  if (!gfxToggleBtn) return;
-  gfxToggleBtn.textContent = bloomEnabled ? '✨ 高画质' : '⚡ 流畅';
-  gfxToggleBtn.classList.toggle('is-lite', !bloomEnabled);
+const PerfPolicy = (typeof window !== 'undefined' && window.NaiwaPerfPolicy) || null;
+const GFX_PRESETS = ['auto', 'lite', 'standard', 'high'];
+const TIER_CN = { lite: '流畅', standard: '标准', high: '高画质' };
+const TIER_SHORT = (PerfPolicy && PerfPolicy.SHORT_LABELS) || { lite: '⚡ 流畅', standard: '✨ 标准', high: '💎 高画质' };
+const FALLBACK_TIER_CFG = {
+  lite: { postFX: false, msaaSamples: 0, lodScale: 0.8, weather: false, characterRim: false, pixelCapDesktop: 1.0, pixelCapMobile: 1.25, maxMPDesktop: 2.08, maxMPMobile: 1.15, minDynScale: 0.75 },
+  standard: { postFX: false, msaaSamples: 0, lodScale: 1, weather: true, characterRim: true, pixelCapDesktop: 1.25, pixelCapMobile: 1.45, maxMPDesktop: 2.2, maxMPMobile: 1.55, minDynScale: 0.78 },
+  high: { postFX: true, msaaSamples: 2, lodScale: 1.15, weather: true, characterRim: true, pixelCapDesktop: 2.0, pixelCapMobile: 1.85, maxMPDesktop: 3.4, maxMPMobile: 2.2, minDynScale: 0.8 },
+};
+function detectRendererName() {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String((ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || '');
+  } catch (e) { return ''; }
 }
-if (gfxToggleBtn) {
-  syncGfxToggleUI();
-  gfxToggleBtn.addEventListener('click', () => {
-    bloomEnabled = !bloomEnabled;
+function detectIsWebView() {
+  try {
+    const ua = navigator.userAgent || '';
+    if (/Android/i.test(ua) && /(; wv\)|Version\/[\d.]+.*Chrome\/)/i.test(ua)) return true;
+    return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  } catch (e) { return false; }
+}
+let userPreset = PerfPolicy
+  ? PerfPolicy.resolveInitialPreset(safeStoreGet('naiwa-gfx-preset'), safeStoreGet('naiwa-gfx-bloom'))
+  : (safeStoreGet('naiwa-gfx-preset') || (safeStoreGet('naiwa-gfx-bloom') === '0' ? 'lite' : 'auto'));
+if (!GFX_PRESETS.includes(userPreset)) userPreset = 'auto';
+const autoInitTier = PerfPolicy
+  ? PerfPolicy.chooseInitialAutoTier({
+      coarse: handheld, isWebView: detectIsWebView(),
+      deviceMemory: navigator.deviceMemory, hardwareConcurrency: navigator.hardwareConcurrency,
+      rendererName: detectRendererName(),
+    })
+  : { startTier: handheld ? 'lite' : 'standard', maxTier: handheld ? 'standard' : 'high' };
+let autoState = PerfPolicy ? PerfPolicy.createAutoState(autoInitTier) : { tier: autoInitTier.startTier, scale: 1, maxTier: autoInitTier.maxTier };
+let effectiveTier = 'standard', tierCfg = FALLBACK_TIER_CFG.standard, bloomEnabled = false;
+let dynPixelScale = 1;
+let targetFpsMode = (() => {
+  const v = safeStoreGet('naiwa-fps-cap');
+  return (v === '30' || v === 'refresh' || v === '60') ? v : '60';
+})();
+let fpsIntervalMs = targetFpsMode === '30' ? 1000 / 30 : (targetFpsMode === 'refresh' ? 0 : 1000 / 60);
+let capNextDue = 0; // 相位网格限帧下一个目标渲染时刻（ms，performance.now() 时间轴）
+let perfHudEnabled = new URLSearchParams(location.search).get('perf') === '1' || safeStoreGet('naiwa-perf-hud') === '1';
+const perfHudEl = document.getElementById('perf-hud');
+let autoWinSamples = [], autoWinMs = 0, autoBaselineDirty = true;
+let lastFpsMeasured = 60, lastP95Measured = 16.7, lastFrameDrawCalls = 0, perfHudTimer = 0, lastPerfHudText = '';
+let weatherReadyFlag = false;
+
+function computeQualityTier() {
+  effectiveTier = PerfPolicy ? PerfPolicy.resolveEffectivePreset(userPreset, autoState.tier) : (userPreset === 'auto' ? 'standard' : userPreset);
+  tierCfg = PerfPolicy ? PerfPolicy.getTierConfig(effectiveTier) : (FALLBACK_TIER_CFG[effectiveTier] || FALLBACK_TIER_CFG.standard);
+  bloomEnabled = Boolean(tierCfg.postFX);
+}
+computeQualityTier();
+function applyWeatherVisibility() {
+  if (!weatherReadyFlag || !ambientWeather || !ambientWeather.mesh) return;
+  ambientWeather.mesh.visible = tierCfg.weather !== false;
+}
+
+function resetAutoBaseline() {
+  autoWinSamples.length = 0; autoWinMs = 0; autoBaselineDirty = true;
+  if (PerfPolicy && autoState) autoState = PerfPolicy.withBaselineReset(autoState);
+}
+
+function syncGfxToggleUI() {
+  const effLabel = TIER_SHORT[effectiveTier] || '✨ 标准';
+  const cn = TIER_CN[effectiveTier] || '标准';
+  const btn = document.getElementById('btn-gfx-toggle');
+  if (btn) {
+    btn.textContent = userPreset === 'auto' ? effLabel + '·自动' : effLabel;
+    btn.classList.toggle('is-lite', !bloomEnabled);
+  }
+  const note = document.getElementById('gfx-effective-note');
+  if (note) {
+    const txt = userPreset === 'auto' ? ('自动（当前：' + cn + '）') : ('已锁定：' + cn);
+    if (note.textContent !== txt) note.textContent = txt;
+  }
+  const effSmall = document.getElementById('gfx-effective-label');
+  if (effSmall) {
+    const txt = '当前生效：' + cn + (userPreset === 'auto' ? '（自动）' : '');
+    if (effSmall.textContent !== txt) effSmall.textContent = txt;
+  }
+  const selGfx = document.getElementById('select-gfx-preset');
+  if (selGfx && selGfx.value !== userPreset) selGfx.value = userPreset;
+  const selFps = document.getElementById('select-fps-cap');
+  if (selFps && selFps.value !== targetFpsMode) selFps.value = targetFpsMode;
+}
+
+function applyQualityPreset(preset, { persist = true, doResize = true } = {}) {
+  userPreset = GFX_PRESETS.includes(preset) ? preset : 'auto';
+  if (userPreset !== 'auto') {
+    dynPixelScale = 1;
+    autoWinSamples.length = 0; autoWinMs = 0;
+  }
+  computeQualityTier();
+  if (bloomEnabled) postFX.setMSAASamples?.(tierCfg.msaaSamples ?? 2);
+  else postFX.release?.();
+  applyWeatherVisibility();
+  document.body.classList.toggle('gfx-no-blur', !bloomEnabled);
+  if (persist) {
+    safeStoreSet('naiwa-gfx-preset', userPreset);
     safeStoreSet('naiwa-gfx-bloom', bloomEnabled ? '1' : '0');
-    syncGfxToggleUI();
+  }
+  syncGfxToggleUI();
+  if (doResize) resize();
+  needsRender = true;
+}
+
+syncGfxToggleUI();
+applyQualityPreset(userPreset, { persist: false, doResize: false });
+
+if (perfHudEl) perfHudEl.classList.toggle('hidden', !perfHudEnabled);
+const chkPerfHud = document.getElementById('chk-setting-perf-hud');
+if (chkPerfHud) {
+  chkPerfHud.checked = perfHudEnabled;
+  chkPerfHud.addEventListener('change', () => {
+    perfHudEnabled = !!chkPerfHud.checked;
+    safeStoreSet('naiwa-perf-hud', perfHudEnabled ? '1' : '0');
+    if (perfHudEl) perfHudEl.classList.toggle('hidden', !perfHudEnabled);
+  });
+}
+document.getElementById('select-gfx-preset')?.addEventListener('change', e => {
+  applyQualityPreset(e.target.value);
+  if (typeof AudioSys !== 'undefined') AudioSys.click();
+});
+document.getElementById('select-fps-cap')?.addEventListener('change', e => {
+  const v = e.target.value;
+  targetFpsMode = (v === '30' || v === 'refresh') ? v : '60';
+  fpsIntervalMs = targetFpsMode === '30' ? 1000 / 30 : (targetFpsMode === 'refresh' ? 0 : 1000 / 60);
+  capNextDue = 0;
+  safeStoreSet('naiwa-fps-cap', targetFpsMode);
+  resetAutoBaseline();
+  lastTime = performance.now();
+  needsRender = true;
+});
+if (coarseMediaQuery && typeof coarseMediaQuery.addEventListener === 'function') {
+  coarseMediaQuery.addEventListener('change', e => {
+    handheld = !!e.matches;
     needsRender = true;
+    resize();
+  });
+}
+const gfxToggleBtnEl = document.getElementById('btn-gfx-toggle');
+if (gfxToggleBtnEl) {
+  gfxToggleBtnEl.addEventListener('click', () => {
+    const next = GFX_PRESETS[(GFX_PRESETS.indexOf(userPreset) + 1) % GFX_PRESETS.length];
+    applyQualityPreset(next);
     if (typeof AudioSys !== 'undefined') AudioSys.click();
   });
 }
@@ -298,6 +451,8 @@ const outskirtForest = Models.outskirtForest(handheld);
 scene.add(outskirtForest.root);
 const ambientWeather = Models.ambientWeather(handheld);
 scene.add(ambientWeather.mesh);
+weatherReadyFlag = true;
+applyWeatherVisibility();
 const particleSys = Models.particleSystem(handheld ? 150 : 240);
 scene.add(particleSys.points);
 const landingRings = Models.landingRings(6);
@@ -332,7 +487,7 @@ const districtColors = {
 };
 const colorTargets = Object.entries(districtColors);
 const blendColor = new THREE.Color();
-let paintedDistrict = null, paintedBlend = -1, paintedOverdrive = -1, paintedDusk = -1;
+let paintedDistrict = null, paintedBlend = -1, paintedOverdrive = -1, paintedDusk = -1, lastLampFxOn = false;
 const overdriveColor = new THREE.Color();
 function updateDistrictArt() {
   const here = districtAt(G.distance);
@@ -344,6 +499,14 @@ function updateDistrictArt() {
     paintedDusk = duskBlend;
     G.duskBlend = duskBlend;
     Models.setDuskGlow(duskBlend);
+    const fxOn = duskBlend > 0.01;
+    if (fxOn !== lastLampFxOn) {
+      lastLampFxOn = fxOn;
+      for (const entry of G.buildings) {
+        if (!entry || !entry.mesh) continue;
+        entry.mesh.traverse(n => { if (n.userData && n.userData.lampDuskFx) n.visible = !entry.far && fxOn; });
+      }
+    }
   }
   if (here === paintedDistrict && blend === paintedBlend && overBlend === paintedOverdrive) return;
   paintedDistrict = here;
@@ -363,6 +526,12 @@ function addStreetPosts() {
   const { geometry, material } = Models.post();
   const posts = new THREE.InstancedMesh(geometry, material, 46);
   posts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  posts.frustumCulled = false;
+  for (let i = 0; i < 46; i++) {
+    posts.setMatrixAt(i, postMatrix.makeTranslation(i % 2 ? 4.25 : -4.25, 0.096, -Math.floor(i / 2) * 6));
+  }
+  posts.instanceMatrix.needsUpdate = true;
+  posts.position.z = G.distance % 6;
   scene.add(posts);
   return posts;
 }
@@ -389,11 +558,12 @@ if (homeStage) attachActorsTo(homeStage.scene);
 
 /* ---------- 角色及骨骼动作 ---------- */
 let runnerRig = null, chaserRig = null, rigCosmetics = null;
+const FALLBACK_SHOP_MODS = Object.freeze({ magnetDuration: 8, magnetRange: 20, sprintDuration: SPRINT_DURATION, shieldThrowBonus: 0 });
 function shopMods() {
   if (typeof ShopSys !== 'undefined' && typeof ShopSys.getModifiers === 'function') {
     return ShopSys.getModifiers();
   }
-  return { magnetDuration: 8, magnetRange: 20, sprintDuration: SPRINT_DURATION, shieldThrowBonus: 0 };
+  return FALLBACK_SHOP_MODS;
 }
 function shopSkins() {
   if (typeof ShopSys !== 'undefined') {
@@ -467,6 +637,7 @@ function updateCharacterRims(dt, inHome = false) {
     rimTmpColor.copy(dir.color).lerp(rimWhite, 0.32);
     rStr = 0.38; rPow = 2.65;
   }
+  if (tierCfg.characterRim === false) rStr = 0;
   runnerRim.color.value.lerp(rimTmpColor, damp);
   runnerRim.strength.value += (rStr - runnerRim.strength.value) * damp;
   runnerRim.power.value += (rPow - runnerRim.power.value) * damp;
@@ -478,7 +649,7 @@ function updateCharacterRims(dt, inHome = false) {
   const cStr = inHome ? 0.38 : angryTeacher ? 0.62 : 0.34;
   const cPow = angryTeacher ? 2.2 : 2.65;
   chaserRim.color.value.lerp(rimTmpColor, damp);
-  chaserRim.strength.value += (cStr - chaserRim.strength.value) * damp;
+  chaserRim.strength.value += ((tierCfg.characterRim === false ? 0 : cStr) - chaserRim.strength.value) * damp;
   chaserRim.power.value += (cPow - chaserRim.power.value) * damp;
 }
 function updateWorldBend(dt) {
@@ -552,9 +723,13 @@ const loadingTrack = document.querySelector('.loading-track');
 const startButton = document.getElementById('btn-start');
 const startLabel = document.getElementById('start-label');
 const home = document.getElementById('menu');
-let bootReady = false, startRequested = false;
+let bootReady = false, startRequested = false, prewarmGpuDone = false;
 
 function showLoading(message, progress) {
+  if (window.NaiwaBootUI) {
+    window.NaiwaBootUI.setProgress(progress, message);
+    return;
+  }
   if (loadingStage.textContent !== message) loadingStage.textContent = message;
   loadingPercent.textContent = progress + '%';
   loadingFill.style.width = progress + '%';
@@ -606,6 +781,7 @@ function loadGameArt() {
       posts = addStreetPosts();
       postOffset = NaN;
       updatePosts();
+      if (G.state === 'menu') { for (let k = 0; k < 14; k++) ensureWorld(); }
     }],
     ['assets/obstacle-kit.glb', '正在布置障碍物', gltf => Models.installObstacleKit(gltf.scene)],
     ['assets/thanos-obstacle.glb', '灭霸准备出场', gltf => Models.installThanos(gltf.scene)],
@@ -615,7 +791,7 @@ function loadGameArt() {
   const updateProgress = () => {
     const next = stages.find(stage => !stage.done);
     const progress = stages.reduce((sum, stage) => sum + stage.progress, 0) / stages.length;
-    showLoading(next?.label ?? '正在预热赛道', Math.round(progress * 92));
+    showLoading(next?.label ?? '正在预热赛道', Math.round(progress * 45));
   };
   updateProgress();
 
@@ -637,25 +813,50 @@ function loadGameArt() {
       pending--;
       needsRender = true;
       updateProgress();
-      if (pending === 0) prewarmPools(frac => showLoading('正在预热赛道', 92 + Math.round(frac * 7)), () => {
+      if (pending === 0) prewarmPools(frac => showLoading('正在预热赛道与光影', 45 + Math.round(frac * 54)), () => {
         requestAnimationFrame(() => {
-          showLoading(failures ? '可以开跑，部分素材使用备用造型' : '赛道准备好了', 100);
-          bootBackdrop.classList.add('done');
-          loadingPanel.classList.toggle('ready', failures === 0);
           bootReady = true;
-          startButton.disabled = false;
-          startButton.removeAttribute('aria-busy');
-          startLabel.textContent = '开跑';
+          showLoading(failures ? '可以开跑，部分素材使用备用造型' : '赛道准备好了', 100);
+          if (window.NaiwaBootUI) {
+            window.NaiwaBootUI.setReady({ partial: failures > 0 });
+          } else {
+            bootBackdrop.classList.add('done');
+            loadingPanel.classList.toggle('ready', failures === 0);
+            startButton.disabled = false;
+            startButton.removeAttribute('aria-busy');
+            startLabel.textContent = '开跑';
+            window.dispatchEvent(new CustomEvent('naiwa-boot-ready'));
+          }
+          needsRender = true;
           if (startRequested) startGame();
         });
       });
     };
-    const timeout = setTimeout(() => complete(null, new Error('加载超时')), 9500);
-    loader.load(url, gltf => complete(gltf), event => {
-      if (stage.done || !event.lengthComputable || event.total <= 0) return;
-      stage.progress = Math.max(stage.progress, Math.min(0.94, event.loaded / event.total));
-      updateProgress();
-    }, error => complete(null, error));
+    const timeout = setTimeout(() => complete(null, new Error('加载超时')), 20000);
+    let fallbackStarted = false;
+    const fallbackLoad = () => {
+      if (fallbackStarted || stage.done) return;
+      fallbackStarted = true;
+      loader.load(url, gltf => complete(gltf), event => {
+        if (stage.done || !event.lengthComputable || event.total <= 0) return;
+        stage.progress = Math.max(stage.progress, Math.min(0.94, event.loaded / event.total));
+        updateProgress();
+      }, error => complete(null, error));
+    };
+    // 优先消费 boot.js 在 t=0 发起的并行预取 ArrayBuffer，直接 parse 解析（不再串行重复下载）
+    const preFetchPromise = (window.__naiwaGlbFetch && window.__naiwaGlbFetch[url]) || null;
+    if (preFetchPromise && typeof preFetchPromise.then === 'function') {
+      preFetchPromise.then(buf => {
+        if (stage.done) return;
+        if (!buf || buf.byteLength < 20) { fallbackLoad(); return; }
+        stage.progress = 0.55; updateProgress();
+        try {
+          new THREE.GLTFLoader().parse(buf, 'assets/', gltf => complete(gltf), () => fallbackLoad());
+        } catch (err) { fallbackLoad(); }
+      }).catch(() => fallbackLoad());
+    } else {
+      fallbackLoad();
+    }
   });
 }
 
@@ -832,8 +1033,8 @@ function createChalkMesh() {
   disc.rotation.x = -Math.PI / 2;
   disc.position.y = 0.055;
   g.add(disc);
-  g.userData.groundRing = ring;
-  g.userData.groundDisc = disc;
+  Models.uref(g, 'groundRing', ring);
+  Models.uref(g, 'groundDisc', disc);
   g.userData.poolKey = '';
   return g;
 }
@@ -854,9 +1055,9 @@ function acquire(kind, type) {
     m = kind === 'obs'
       ? (type === 'chalk' ? createChalkMesh() : (T ? (T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long)) : Models.obstacle(type)))
       : kind === 'meme' ? Models.memeBall()
-      : kind === 'powder' ? Models.milkPowder()
+      : kind === 'powder' ? makePickupProxy('powder')
       : kind === 'pad' ? Models.bouncePad()
-      : kind === 'coin' ? Models.coin() : Models.power(type);
+      : kind === 'coin' ? makePickupProxy('coin') : Models.power(type);
   }
   m.rotation.set(0, 0, 0);
   m.scale.set(1, 1, 1);
@@ -874,13 +1075,109 @@ function acquire(kind, type) {
   scene.add(m);
   return m;
 }
+function poolCapForKind(kind, type) {
+  return kind === 'coin' ? 320 : kind === 'powder' ? 96 : kind === 'power' ? 12 : kind === 'pad' ? 10 : (TRUCK_TYPES[type] ? 8 : 22);
+}
 function release(o) {
+  if (!o || !o.mesh) return;
   scene.remove(o.mesh);
   o.mesh.visible = false;
   const key = o.kind + ':' + o.type;
-  (pool[key] = pool[key] || []).push(o.mesh);
+  // 池设安全上限：防止多轮长跑/超量道具后池无限膨胀；超出部分安全释放（共享几何/材质已由 disposeObject 保护）
+  const cap = poolCapForKind(o.kind, o.type);
+  const list = pool[key] || (pool[key] = []);
+  if (list.length < cap) list.push(o.mesh);
+  else disposeObject(o.mesh);
 }
-// 开局前把赛道会用到的模型先造好并塞进对象池，跑图过程中不再临时创建几何/材质。
+
+// 奶瓶 / 空中奶粉：逻辑仍读写轻量 Group 代理（position/rotation/visible 100% 不变），渲染合并为共享 InstancedMesh。
+// 每帧最多 3+2 = 5 次 Draw 替代原先约 135–190 次奶瓶描边奶瓶盖子网格 Draw，且外观（含描边与旋转浮动）完全一致。
+function makePickupProxy(kind) {
+  const g = new THREE.Group();
+  g.userData.instancedKind = kind;
+  return g;
+}
+const pickupBatches = { built: false, coin: null, powder: null };
+function ensurePickupBatches() {
+  if (pickupBatches.built) return;
+  pickupBatches.built = true;
+  const mk = (spec, capacity) => {
+    const meshes = spec.parts.map(part => {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      im.count = 0;
+      im.visible = false;
+      scene.add(im);
+      return im;
+    });
+    return { spec, capacity, meshes };
+  };
+  if (Models.coinRenderSpec && Models.powderRenderSpec) {
+    pickupBatches.coin = mk(Models.coinRenderSpec(), 420);
+    pickupBatches.powder = mk(Models.powderRenderSpec(), 96);
+  }
+}
+function syncInstancedPickups() {
+  if (!pickupBatches.built) ensurePickupBatches();
+  const bc = pickupBatches.coin, bp = pickupBatches.powder;
+  if (!bc || !bp) return;
+  let nc = 0, np = 0;
+  // 直接按欧拉角计算列主序矩阵写进 Float32Array，跳过每个奶瓶的 Matrix4.compose + 多部件 Matrix4.toArray 对象链
+  // （纯视觉矩阵与 o.mesh.updateMatrix() 等价；欧拉 X/Z 非零的异常情况走标准矩阵回退，逻辑层 position/rotation 完全不变）
+  const writeInstance = (batch, idx, m) => {
+    const meshes = batch.meshes;
+    if (m.rotation.x !== 0 || m.rotation.z !== 0) {
+      m.updateMatrix();
+      for (let p = 0; p < meshes.length; p++) meshes[p].setMatrixAt(idx, m.matrix);
+      return;
+    }
+    const cs = Math.cos(m.rotation.y), sn = Math.sin(m.rotation.y);
+    const sx = m.scale.x, sy = m.scale.y, sz = m.scale.z;
+    const px = m.position.x, py = m.position.y, pz = m.position.z;
+    const e0 = cs * sx, e2 = -sn * sx, e5 = sy, e8 = sn * sz, e10 = cs * sz;
+    for (let p = 0; p < meshes.length; p++) {
+      const a = meshes[p].instanceMatrix.array, off = idx * 16;
+      a[off] = e0; a[off + 1] = 0; a[off + 2] = e2; a[off + 3] = 0;
+      a[off + 4] = 0; a[off + 5] = e5; a[off + 6] = 0; a[off + 7] = 0;
+      a[off + 8] = e8; a[off + 9] = 0; a[off + 10] = e10; a[off + 11] = 0;
+      a[off + 12] = px; a[off + 13] = py; a[off + 14] = pz; a[off + 15] = 1;
+    }
+  };
+  for (const o of G.objects) {
+    if (o.kind !== 'coin' && o.kind !== 'powder') continue;
+    const m = o.mesh;
+    if (!m || !m.visible || o.destroyed || o.resolved) continue;
+    const mz = m.position.z;
+    if (mz > 10 || mz < -128) continue;
+    if (o.kind === 'coin') {
+      if (nc >= bc.capacity) continue;
+      writeInstance(bc, nc, m);
+      nc++;
+    } else {
+      if (np >= bp.capacity) continue;
+      writeInstance(bp, np, m);
+      np++;
+    }
+  }
+  for (const b of [bc, bp]) {
+    const n = b === bc ? nc : np;
+    for (const im of b.meshes) {
+      im.count = n;
+      im.visible = n > 0;
+      im.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+// 每帧在 updateWorldMeshes 末尾同步一次实例矩阵（无论 o.mesh 是否在池中，位置旋转均来自原有逻辑）
+const origUpdateWorldMeshes = updateWorldMeshes;
+updateWorldMeshes = function updateWorldMeshesInstanced(dt) {
+  origUpdateWorldMeshes(dt);
+  syncInstancedPickups();
+};
+
+// 开局前真预热：分批构造模型 + 把模型挂进主 scene 渲染到 64x64 离屏 RT，一次性完成 Shader 编译、贴图采样、VBO 上传。
+// 不占用原子 2s 大 job，每帧按 5.5ms 时间预算切分，消除开跑后首次见到街景/黄昏灯效/导演道具的编译卡顿。
 const PREWARM_OBSTACLES = ['alarm', 'gang', 'bing', 'thanos', 'emo', 'phone', 'parcel', 'ironbox'];
 function prewarmPools(progress, ready) {
   const jobs = [];
@@ -892,8 +1189,8 @@ function prewarmPools(progress, ready) {
       list.push(mesh);
     });
   };
-  schedule('coin:coin', 40, Models.coin);
-  schedule('powder:powder', 14, Models.milkPowder);
+  schedule('coin:coin', 96, () => makePickupProxy('coin'));
+  schedule('powder:powder', 28, () => makePickupProxy('powder'));
   for (const type of ['shield', 'sprint', 'magnet']) schedule('power:' + type, 3, () => Models.power(type));
   schedule('pad:bubblepad', 4, () => Models.bouncePad());
   for (const type of PREWARM_OBSTACLES) schedule('obs:' + type, 3, () => Models.obstacle(type));
@@ -903,36 +1200,235 @@ function prewarmPools(progress, ready) {
     schedule('obs:' + type, 2, () => T.oncoming ? Models.oncomingTruck(pick(TRUCK_COLORS)) : Models.truck(T.ramp, pick(TRUCK_COLORS), T.long));
   }
   schedule('meme:jntm', 1, Models.memeBall);
-  jobs.push(() => { Models.alleyFiller(0); Models.alleyFiller(1); Models.crosswalk(); });
-  // 池内模型预热时未挂在场景里，必须主动挂载并 compile，否则首次撞飞/首次遭遇时仍会现场编译材质造成卡顿
-  jobs.push(() => {
-    const attached = [];
+
+  let phase = 'create';
+  let nextJob = 0;
+  const warmBatches = [];
+  let batchIdx = 0, totalBatches = 0;
+  const warmRT = new THREE.WebGLRenderTarget(64, 64, { depthBuffer: true });
+  const camPos = new THREE.Vector3(), camDir = new THREE.Vector3(), tmpPos = new THREE.Vector3();
+  const tmpRight = new THREE.Vector3(), identityM4 = new THREE.Matrix4();
+  let guardFrames = 0;
+  // 每个预热环境只含与目标场景一致的灯光数量/雾参数（保证 program cache key 与真实渲染完全一致），
+  // 每批仅放 ≤2 个材质样本 -> 单帧最多 link 1~2 个 Shader，杜绝一帧内同时初始化几十个材质导致 2~3 秒主线程冻结
+  const warmEnvMain = { envScene: makeWarmEnvScene(scene), camera, key: 'main' };
+  const warmEnvHome = homeStage ? { envScene: makeWarmEnvScene(homeStage.scene), camera: homeStage.camera, key: 'home' } : null;
+  const tempInstancedSamples = [];
+  let postWarmIdx = 0; // 0=player 蒙皮, 1=chaser 蒙皮, 2=后处理与收尾
+
+  function makeWarmEnvScene(srcScene) {
+    const s = new THREE.Scene();
+    s.fog = srcScene.fog || null;
+    if ('environment' in s) s.environment = srcScene.environment || null;
+    srcScene.traverse(n => {
+      if (n.isLight) {
+        const l = n.clone();
+        l.visible = true;
+        l.castShadow = false;
+        s.add(l);
+      }
+    });
+    return s;
+  }
+
+  function kindOfNode(n) {
+    if (n.isSkinnedMesh) return 'skin';
+    if (n.isInstancedMesh) return 'inst';
+    if (n.isSprite) return 'sprite';
+    if (n.isPoints) return 'points';
+    if (n.isLine) return 'line';
+    return n.isMesh ? 'mesh' : null;
+  }
+  function makeSampleForKind(kind, geo, mat) {
+    let m;
+    if (kind === 'inst') {
+      m = new THREE.InstancedMesh(geo, mat, 1);
+      m.setMatrixAt(0, identityM4);
+      m.instanceMatrix.needsUpdate = true;
+      m.count = 1;
+      tempInstancedSamples.push(m);
+    } else if (kind === 'sprite') m = new THREE.Sprite(mat);
+    else if (kind === 'points') m = new THREE.Points(geo, mat);
+    else if (kind === 'line') m = new THREE.Line(geo, mat);
+    else m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    return m;
+  }
+
+  function collectMaterialsFrom(rootNode, envInfo, seenSet, listOut) {
+    if (!rootNode) return;
+    rootNode.traverse(n => {
+      const kind = kindOfNode(n);
+      if (!kind || kind === 'skin') return;
+      const mats = Array.isArray(n.material) ? n.material : (n.material ? [n.material] : []);
+      for (const mat of mats) {
+        if (!mat) continue;
+        const key = envInfo.key + ':' + mat.uuid + ':' + kind;
+        if (seenSet.has(key)) continue;
+        seenSet.add(key);
+        listOut.push({ sample: makeSampleForKind(kind, n.geometry, mat), envInfo });
+      }
+    });
+  }
+
+  function buildGpuBatches() {
+    ensurePickupBatches();
+    const seen = new Set();
+    const items = [];
+    // 1) 池内预创建对象（覆盖全部障碍、货车、道具、闪屏材质）
     for (const list of Object.values(pool)) {
-      for (const m of list) {
-        scene.add(m);
-        attached.push(m);
+      for (const m of list) collectMaterialsFrom(m, warmEnvMain, seen, items);
+    }
+    // 2) 奶瓶/奶粉 InstancedMesh 真实几何材质（USE_INSTANCING 变体）与实物非实例化变体
+    if (pickupBatches.coin) for (const im of pickupBatches.coin.meshes) {
+      const key = warmEnvMain.key + ':' + im.material.uuid + ':inst';
+      if (!seen.has(key)) { seen.add(key); items.push({ sample: makeSampleForKind('inst', im.geometry, im.material), envInfo: warmEnvMain }); }
+    }
+    if (pickupBatches.powder) for (const im of pickupBatches.powder.meshes) {
+      const key = warmEnvMain.key + ':' + im.material.uuid + ':inst';
+      if (!seen.has(key)) { seen.add(key); items.push({ sample: makeSampleForKind('inst', im.geometry, im.material), envInfo: warmEnvMain }); }
+    }
+    const cSample = Models.coin(), pSample = Models.milkPowder();
+    collectMaterialsFrom(cSample, warmEnvMain, seen, items);
+    collectMaterialsFrom(pSample, warmEnvMain, seen, items);
+    collectMaterialsFrom(Models.lamp(), warmEnvMain, seen, items);
+    collectMaterialsFrom(Models.lamp(), warmEnvMain, seen, items); // lamp 原型缓存去重，路灯 dusk fx 已含
+    // 3) 主场景当前可见装饰（地面、天空、远山、posts、树林、已铺设街景）材质
+    collectMaterialsFrom(scene, warmEnvMain, seen, items);
+    // 4) 首页 homeStage 材质（在其自身灯光/雾与相机下预热）
+    if (warmEnvHome) collectMaterialsFrom(homeStage.scene, warmEnvHome, seen, items);
+
+    for (let i = 0; i < items.length; i += 2) {
+      // 同一场景内的相邻两个材质合并为一个 ≤2 样本小批
+      const pair = items.slice(i, i + 2);
+      warmBatches.push(pair);
+    }
+    totalBatches = warmBatches.length + 3; // 后附 player 蒙皮批 + chaser 蒙皮批 + 后处理/收尾批
+  }
+
+  function warmActorInIsolation(actorNodes, cam, envScene) {
+    const saved = [];
+    const wPos = new THREE.Vector3(), wDir = new THREE.Vector3();
+    cam.updateMatrixWorld();
+    cam.getWorldPosition(wPos); cam.getWorldDirection(wDir);
+    const anchorPt = wPos.clone().addScaledVector(wDir, 7);
+    for (let i = 0; i < actorNodes.length; i++) {
+      const a = actorNodes[i];
+      if (!a) continue;
+      saved.push({ a, parent: a.parent, pos: a.position.clone(), vis: a.visible, scale: a.scale.clone() });
+      envScene.add(a);
+      a.visible = true;
+      a.position.copy(anchorPt).add(new THREE.Vector3((i - 0.5) * 1.8, -1.4, 0));
+      a.updateMatrixWorld(true);
+    }
+    const hiddenRigs = [];
+    for (const { a } of saved) {
+      a.traverse(n => { if (!n.visible) { hiddenRigs.push(n); n.visible = true; } });
+    }
+    try {
+      renderer.setRenderTarget(warmRT);
+      renderer.render(envScene, cam);
+    } catch (e) { console.warn('角色预热跳过', e); }
+    finally {
+      renderer.setRenderTarget(null);
+      for (const n of hiddenRigs) n.visible = false;
+      for (const s of saved) {
+        envScene.remove(s.a);
+        if (s.parent) s.parent.add(s.a);
+        s.a.position.copy(s.pos);
+        s.a.scale.copy(s.scale);
+        s.a.visible = s.vis;
       }
     }
-    const flash = makeSkyFlash();
-    flash.visible = false;
-    scene.add(flash);
-    attached.push(flash);
-    try { renderer.compile(scene, camera); } catch (e) { console.warn('材质预热编译跳过', e); }
-    for (const m of attached) scene.remove(m);
-  });
-  let next = 0;
-  function warmFrame() {
-    const deadline = performance.now() + 4;
-    const end = Math.min(jobs.length, next + 9);
-    while (next < end && performance.now() < deadline) {
-      const job = jobs[next++];
-      try { job(); } catch (e) { console.warn('预热资源跳过异常项', e); }
-    }
-    progress(jobs.length ? next / jobs.length : 1);
-    if (next < jobs.length) requestAnimationFrame(warmFrame);
-    else ready();
   }
-  requestAnimationFrame(warmFrame);
+
+  function runOneGpuStep() {
+    if (batchIdx < warmBatches.length) {
+      const batch = warmBatches[batchIdx++];
+      const envInfo = batch[0].envInfo;
+      const wScene = envInfo.envScene;
+      const cam = envInfo.camera;
+      try {
+        cam.updateMatrixWorld();
+        cam.getWorldPosition(camPos); cam.getWorldDirection(camDir);
+        tmpRight.crossVectors(camDir, cam.up).normalize();
+        tmpPos.copy(camPos).addScaledVector(camDir, 8);
+        for (let i = 0; i < batch.length; i++) {
+          const s = batch[i].sample;
+          s.position.copy(tmpPos).addScaledVector(tmpRight, (i - (batch.length - 1) * 0.5) * 1.5);
+          wScene.add(s);
+          s.updateMatrixWorld(true);
+        }
+        renderer.setRenderTarget(warmRT);
+        renderer.render(wScene, cam);
+      } catch (e) { console.warn('GPU 材质预热跳过', e); }
+      finally {
+        renderer.setRenderTarget(null);
+        for (const it of batch) if (it.sample.parent === wScene) wScene.remove(it.sample);
+      }
+      return;
+    }
+    if (postWarmIdx === 0) {
+      postWarmIdx++;
+      const envS = makeWarmEnvScene(scene);
+      warmActorInIsolation([player], camera, envS);
+      return;
+    }
+    if (postWarmIdx === 1) {
+      postWarmIdx++;
+      const envS = makeWarmEnvScene(scene);
+      warmActorInIsolation([chaser, chaserBackup].filter(Boolean), camera, envS);
+      return;
+    }
+    // 最后一个步骤：所有场景材质均已编译，后处理高画质在这里只编译自身全屏后处理 Shader；
+    // 非 Bloom 档随后立刻 postFX.release() 释放 RenderTarget 显存（已编译 program 仍保留在渲染器缓存中）
+    try {
+      postFX.render(scene, camera, { bloom: 0.3, danger: 0.2, overdrive: 0.2, chroma: 0.2, time: 1 });
+      if (!bloomEnabled) postFX.release?.();
+    } catch (e) { console.warn('后处理预热跳过', e); }
+    for (const im of tempInstancedSamples) im.dispose();
+    tempInstancedSamples.length = 0;
+    warmBatches.length = 0;
+    warmRT.dispose();
+    prewarmGpuDone = true;
+    progress(1);
+    phase = 'done';
+    ready();
+  }
+
+  function prewarmFrame() {
+    if (phase === 'done') return;
+    if (++guardFrames > 900) {
+      // 极端异常兜底：绝不卡死在加载页
+      try { warmRT.dispose(); } catch (e) {}
+      for (const im of tempInstancedSamples) { try { im.dispose(); } catch (e) {} }
+      prewarmGpuDone = true;
+      phase = 'done';
+      progress(1);
+      ready();
+      return;
+    }
+    const start = performance.now();
+    if (phase === 'create') {
+      while (nextJob < jobs.length && performance.now() - start < 4.5) {
+        const job = jobs[nextJob++];
+        try { job(); } catch (e) { console.warn('预热资源跳过异常项', e); }
+      }
+      progress(jobs.length ? (nextJob / jobs.length) * 0.30 : 0.30);
+      if (nextJob >= jobs.length) {
+        buildGpuBatches();
+        phase = 'gpu';
+      }
+    } else if (phase === 'gpu') {
+      // 每帧只执行 1 个材质预热小批（≤2 个材质），让 Shader 编译跨 rAF 帧均匀铺开
+      runOneGpuStep();
+      if (phase === 'gpu') progress(0.30 + 0.70 * Math.min(1, batchIdx / totalBatches));
+    }
+    if (phase !== 'done') requestAnimationFrame(prewarmFrame);
+  }
+  // 预热前把 bend 置零保证样本点在相机正前方视锥内
+  Models.setWorldBend(0, 0, camera);
+  requestAnimationFrame(prewarmFrame);
 }
 
 /* ---------- 赛道生成 ---------- */
@@ -1301,7 +1797,7 @@ function addScenery(factory, x, pos, rotation = 0, y = 0.1, scale = 1, key = nul
   mesh.rotation.set(0, rotation, 0);
   if (Array.isArray(scale)) mesh.scale.set(scale[0], scale[1], scale[2]);
   else mesh.scale.setScalar(scale);
-  const far = mesh.position.z < -STREET_DETAIL_DISTANCE;
+  const far = mesh.position.z < -streetLodDistance();
   Models.setStreetDetail(mesh, far);
   scene.add(mesh);
   G.buildings.push({ trackPos: pos, mesh, far, key,
@@ -1462,12 +1958,17 @@ function spawnScenery(pos) {
   }
 }
 function disposeObject(root) {
+  if (!root) return;
   scene.remove(root);
   root.traverse(n => {
-    if (n.userData.sharedAsset) return;
-    if (n.geometry) n.geometry.dispose();
+    // three r128 的 Sprite geometry 是全局共享单例，任何 Sprite 都不能 dispose geometry
+    if (!n.isSprite && n.geometry && !n.userData.sharedAsset) n.geometry.dispose();
     const materials = n.material ? (Array.isArray(n.material) ? n.material : [n.material]) : [];
-    for (const m of materials) { if (m.map) m.map.dispose(); m.dispose(); }
+    for (const m of materials) {
+      if (!m || (m.userData && m.userData.sharedMaterial)) continue;
+      if (m.map && !(m.userData && m.userData.sharedMap) && !(n.userData && n.userData.sharedMap)) m.map.dispose();
+      m.dispose();
+    }
   });
 }
 const sceneryStreams = [
@@ -2153,20 +2654,22 @@ function hitObstacle(o) {
   return false;
 }
 function checkCollisions() {
+  const magnetHeight = (G.galaxyMagnetTimer || 0) > 0 ? 9 : 5.5;
   for (const o of G.objects) {
     if (o.resolved || TRUCK_TYPES[o.type] || o.chalkPending) continue;
     const isCollectible = o.kind === 'coin' || o.kind === 'powder';
     if (isCollectible && o.pull) continue;
     const z = o.trackPos - G.distance;
-    // 磁铁：同高度区间的奶瓶/空中奶粉划弧线飞向奶娃
-    const dirMag = (typeof DirectorSys !== 'undefined') ? DirectorSys.effectiveMagnetRange() : 0;
-    const magRange = Math.max(shopMods().magnetRange, dirMag);
-    const magnetActive = G.magnet > 0 || dirMag > 0;
-    const magnetHeight = (G.galaxyMagnetTimer || 0) > 0 ? 9 : 5.5;
-    if (isCollectible && magnetActive && z > 0 && z < magRange && Math.abs(G.py - (o.baseY || 0)) < magnetHeight) {
-      o.pull = true; o.pullT = 0;
-      o.pullX0 = o.wx; o.pullY0 = (o.baseY || 0) + (o.kind === 'powder' ? 0.75 : 0.6); o.pullZ0 = -z;
-      continue;
+    // 磁铁：仅在 z 处于可能吸附窗口内才查询磁吸范围，消除每秒数千次无效 shopMods 临时对象（判定顺序与边界完全不变）
+    if (isCollectible && z > 0 && z < 96) {
+      const dirMag = (typeof DirectorSys !== 'undefined') ? DirectorSys.effectiveMagnetRange() : 0;
+      const magRange = Math.max(shopMods().magnetRange, dirMag);
+      const magnetActive = G.magnet > 0 || dirMag > 0;
+      if (magnetActive && z < magRange && Math.abs(G.py - (o.baseY || 0)) < magnetHeight) {
+        o.pull = true; o.pullT = 0;
+        o.pullX0 = o.wx; o.pullY0 = (o.baseY || 0) + (o.kind === 'powder' ? 0.75 : 0.6); o.pullZ0 = -z;
+        continue;
+      }
     }
     if (z > 1.35 || z < -1.35) continue;
     if (Math.abs(o.wx - G.px) > (o.kind === 'powder' ? 1.25 : 1.1)) continue;
@@ -2417,7 +2920,7 @@ function update(dt) {
   if (G.state === 'intro') { G.phase += dt * 8 * 1.15; updateIntro(dt); return; }
   if (G.state === 'menu') {
     G.phase += dt * 8 * 1.15;
-    ensureWorld();
+    if (streetKitReady) ensureWorld();
     updateWorldMeshes(dt);
     updatePlayerMesh(dt);
     updateEffects(dt);
@@ -2601,11 +3104,7 @@ function updatePosts() {
   const offset = G.distance % 6;
   if (offset === postOffset) return;
   postOffset = offset;
-  for (let i = 0; i < posts.count; i++) {
-    const z = offset - Math.floor(i / 2) * 6;
-    posts.setMatrixAt(i, postMatrix.makeTranslation(i % 2 ? 4.25 : -4.25, 0.096, z));
-  }
-  posts.instanceMatrix.needsUpdate = true;
+  posts.position.z = offset;
 }
 function updateWorldMeshes(dt) {
   updateDistrictArt();
@@ -2724,7 +3223,7 @@ function updateWorldMeshes(dt) {
     const { mesh, trackPos } = entry;
     const z = G.distance - trackPos;
     mesh.position.z = z;
-    const far = z < -STREET_DETAIL_DISTANCE;
+    const far = z < -streetLodDistance();
     if (far !== entry.far) {
       entry.far = far;
       Models.setStreetDetail(mesh, far);
@@ -2858,10 +3357,11 @@ function updateEffects(dt) {
   const scrollDz = G.state === 'play'
     ? G.speed * (G.sprint > 0 ? JETPACK_SPEED_MULT : 1) * (G.hitStop > 0 ? dt * 0.18 : dt)
     : G.state === 'intro' ? 13 * sstep(intro.t, INTRO_RUN_FROM, INTRO_LENGTH) * dt : 0;
-  particleSys.update(dt, renderer.domElement.clientHeight || window.innerHeight || 720, scrollDz);
+  // 直接用缓存的逻辑视口高度，绝不读 DOM clientHeight（避免 HUD 写 DOM 后触发每帧强制同步重排）
+  particleSys.update(dt, lastAppliedH || window.innerHeight || 720, scrollDz);
   landingRings.update(dt, scrollDz);
   const weatherMode = G.overdriveTriggered ? 3 : DISTRICTS.indexOf(districtAt(G.distance));
-  ambientWeather.update(dt, scrollDz, weatherMode, G.t, Math.max(0, G.py - 1.5));
+  if (tierCfg.weather !== false) ambientWeather.update(dt, scrollDz, weatherMode, G.t, Math.max(0, G.py - 1.5));
 
   // 3D 动态丝带拖尾（闪身步 / 奶蛋出击 / 火箭高飞 / 狂暴高速）
   const laneDelta = Math.abs(LANE_X[G.lane] - G.px);
@@ -3015,14 +3515,14 @@ function updateCoach() {
   if (inBonusBand(G.distance)) {
     setCoach(G.magnet > 0 ? '🍼 奶瓶雨狂欢中！磁吸已开，放心一路狂吸！' : '🍼 奶瓶雨奖励关！左右连吃，一个都别漏！');
   } else if (G.chalkHintUntil > G.t) {
-    setCoach(handheld ? '⚠️ 老师扔粉笔了！上滑跳过粉笔堆，或左右躲开红圈' : '⚠️ 老师扔粉笔了！↑ 跳过粉笔堆，或 ← → 躲开红圈');
+    setCoach(lastInputTouch ? '⚠️ 老师扔粉笔了！上滑跳过粉笔堆，或左右躲开红圈' : '⚠️ 老师扔粉笔了！↑ 跳过粉笔堆，或 ← → 躲开红圈');
   } else if (G.overdriveHintUntil > G.t) {
     setCoach('🔥 3000米狂暴模式：极速飙升 · 三道连障 · 来车预警 · 奶瓶收益 ×2！');
   } else if (G.sprint > 0) {
     const gain = (G.doubleMilk ? 10 : 5) * (G.distance >= OVERDRIVE_START ? 2 : 1);
-    setCoach(handheld ? `🚀 火箭高空飞行！左右滑动收集空中奶粉（+${gain} 奶币）` : `🚀 火箭高空飞行！按 ← → 收集空中奶粉（+${gain} 奶币）`);
+    setCoach(lastInputTouch ? `🚀 火箭高空飞行！左右滑动收集空中奶粉（+${gain} 奶币）` : `🚀 火箭高空飞行！按 ← → 收集空中奶粉（+${gain} 奶币）`);
   } else if (G.roofHintUntil > G.t) {
-    setCoach(handheld ? '看到车顶箭头时，上滑跳到下一辆车' : '看到车顶箭头时，按 ↑ 跳到下一辆车');
+    setCoach(lastInputTouch ? '看到车顶箭头时，上滑跳到下一辆车' : '看到车顶箭头时，按 ↑ 跳到下一辆车');
   } else if (G.distance < 22) {
     setCoach('沿地面奶瓶绕行，也可以从中间斜坡上车');
   } else setCoach('');
@@ -3035,7 +3535,7 @@ const elOverdriveBadge = document.getElementById('overdrive-badge');
 let puKey = '';
 const puEls = Object.create(null);
 let shownScore = 0, shownCoins = 0, shownOverdrive = false;
-let shownComboVis = null, shownComboCount = -1, shownComboMult = -1, shownChallengeTxt = '';
+let shownComboVis = null, shownComboCount = -1, shownComboMult = -1, shownChallengeTxt = '', lastComboFillPct = -1;
 const elComboBadge = document.getElementById('combo-badge');
 const elComboMult = document.getElementById('combo-mult');
 const elComboCount = document.getElementById('combo-count');
@@ -3064,9 +3564,12 @@ function updateHUD() {
         shownComboMult = G.comboMult;
         elComboMult.textContent = `×${G.comboMult}`;
         elComboBadge.dataset.mult = String(G.comboMult);
+        stage.dataset.comboMult = String(G.comboMult);
       }
-      if (elComboFill) elComboFill.style.width = `${Math.max(0, Math.min(100, (G.comboTimer / COMBO_WINDOW) * 100)).toFixed(0)}%`;
-      stage.dataset.comboMult = String(G.comboMult);
+      if (elComboFill) {
+        const cp = Math.max(0, Math.min(100, Math.round((G.comboTimer / COMBO_WINDOW) * 100)));
+        if (cp !== lastComboFillPct) { lastComboFillPct = cp; elComboFill.style.width = cp + '%'; }
+      }
     } else if (stage.dataset.comboMult !== '1') {
       stage.dataset.comboMult = '1';
     }
@@ -3108,6 +3611,7 @@ function updateHUD() {
       puEls[k] = {
         fill: elPowerbars.querySelector(`#pu-${k} .pu-fill`),
         time: elPowerbars.querySelector(`#pu-${k} .pu-time`),
+        lastPct: -1, lastTimeTxt: '',
       };
     }
   }
@@ -3119,12 +3623,13 @@ function updateHUD() {
       : k === 'magnet' ? (G.magnetMax || m.dur) : m.dur;
     const remain = isStatic ? 1 : G[k];
     const frac = isStatic ? 1 : Math.max(0, G[k] / maxDur);
-    if (el.fill) el.fill.style.width = `${frac * 100}%`;
-    if (el.time) {
-      el.time.textContent = k === 'shield' ? `${G.shield}次`
-        : k === 'doubleMilk' ? '×2'
-        : `${remain.toFixed(1)}s`;
-    }
+    // 只在变化时写 DOM：宽度按 0.1% 精度、倒计时文本按显示精度（0.1s）比对，避免每帧 layout/文本节点替换
+    const pctKey = Math.max(0, Math.min(1000, Math.round(frac * 1000)));
+    if (el.fill && pctKey !== el.lastPct) { el.lastPct = pctKey; el.fill.style.width = (pctKey / 10) + '%'; }
+    const timeTxt = k === 'shield' ? `${G.shield}次`
+      : k === 'doubleMilk' ? '×2'
+      : `${remain.toFixed(1)}s`;
+    if (el.time && timeTxt !== el.lastTimeTxt) { el.lastTimeTxt = timeTxt; el.time.textContent = timeTxt; }
   }
 }
 
@@ -3562,6 +4067,7 @@ function pauseToMenu() {
 
 /* ---------- 输入 ---------- */
 window.addEventListener('keydown', e => {
+  lastInputTouch = false;
   const k = e.key;
   if (typeof DirectorSys !== 'undefined' && DirectorSys.handleKeyDown(e)) return;
   if (k === 'm' || k === 'M') { if (!e.repeat) toggleMute(); return; }
@@ -3605,8 +4111,15 @@ window.addEventListener('keydown', e => {
 });
 const cv = renderer.domElement;
 cv.addEventListener('contextmenu', e => e.preventDefault());
+const touchThreshold = () => Math.max(20, Math.min(34, Math.min(window.innerWidth || 390, window.innerHeight || 844) * 0.055));
+function recoverTouchAnchor(t) {
+  if (!t) return false;
+  activeTouch = { id: t.identifier, ax: t.clientX, ay: t.clientY, time: performance.now() - 320, swiped: true };
+  return true;
+}
 cv.addEventListener('touchstart', e => {
   e.preventDefault();
+  lastInputTouch = true;
   if (activeTouch) return; // 忽略第二根手指，避免换手时锚点乱跳
   const t = e.changedTouches[0];
   if (!t) return;
@@ -3614,11 +4127,12 @@ cv.addEventListener('touchstart', e => {
 }, { passive: false });
 cv.addEventListener('touchmove', e => {
   e.preventDefault();
-  if (!activeTouch) return;
+  // 暂停恢复/祝福弹窗关闭后玩家原手指未抬起时，自动找回剩余触点继续操控，不再无视 touchmove
+  if (!activeTouch && !recoverTouchAnchor(e.touches && e.touches[0])) return;
   for (const t of e.changedTouches) {
     if (t.identifier !== activeTouch.id) continue;
     const dx = t.clientX - activeTouch.ax, dy = t.clientY - activeTouch.ay;
-    const th = Math.max(22, Math.min(36, (window.innerWidth || 390) * 0.06));
+    const th = touchThreshold();
     if (Math.abs(dx) < th && Math.abs(dy) < th) continue;
     if (G.state !== 'play') continue;
     if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
@@ -3631,33 +4145,129 @@ cv.addEventListener('touchmove', e => {
 }, { passive: false });
 cv.addEventListener('touchend', e => {
   e.preventDefault();
-  if (!activeTouch) return;
+  lastInputTouch = true;
+  if (!activeTouch) {
+    if (e.touches && e.touches.length) recoverTouchAnchor(e.touches[0]);
+    return;
+  }
   let ended = false;
   for (const t of e.changedTouches) if (t.identifier === activeTouch.id) ended = true;
   if (!ended) return;
   const dur = performance.now() - activeTouch.time;
   const tapped = !activeTouch.swiped && dur < 260;
-  activeTouch = null;
+  // 主控手指抬起时若还有手指在屏幕上，自动接管剩余手指为新锚点，不丢横滑连段
+  if (e.touches && e.touches.length) recoverTouchAnchor(e.touches[0]);
+  else activeTouch = null;
   if (tapped && G.state === 'play') doJump();
 }, { passive: false });
 cv.addEventListener('touchcancel', e => {
   e.preventDefault();
   if (!activeTouch) return;
-  for (const t of e.changedTouches) if (t.identifier === activeTouch.id) activeTouch = null;
+  let ended = false;
+  for (const t of e.changedTouches) if (t.identifier === activeTouch.id) ended = true;
+  if (!ended) return;
+  if (e.touches && e.touches.length) recoverTouchAnchor(e.touches[0]);
+  else activeTouch = null;
 }, { passive: false });
+
+function flushAllSaves() {
+  try { window.ShopSys?.flushSave?.(); window.AchievementSys?.flushSave?.(); } catch (e) {}
+}
 window.addEventListener('blur', () => {
+  windowFocused = false;
   if (G.state === 'play') togglePause(true);
   else AudioSys.duckBGM(true);
+  resetAutoBaseline();
 });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    if (G.state === 'play') togglePause(true);
-    AudioSys.suspend();
-  } else if (G.state !== 'pause') {
+window.addEventListener('focus', () => {
+  windowFocused = true;
+  lastTime = performance.now();
+  resetAutoBaseline();
+  if (!document.hidden && G.state !== 'pause') {
     AudioSys.resume();
     AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
   }
+  needsRender = true;
 });
+document.addEventListener('visibilitychange', () => {
+  lastTime = performance.now();
+  resetAutoBaseline();
+  if (document.hidden) {
+    if (G.state === 'play') togglePause(true);
+    AudioSys.suspend();
+    flushAllSaves();
+  } else {
+    windowFocused = true;
+    if (G.state !== 'pause') {
+      AudioSys.resume();
+      AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
+    }
+  }
+  needsRender = true;
+});
+
+// Android Capacitor 原生前台/后台事件（由 NaiwaNativePlugin handleOnPause/Resume 派发）
+window.addEventListener('naiwa-app-state', e => {
+  const activeState = Boolean(e && e.detail && e.detail.isActive);
+  lastTime = performance.now();
+  resetAutoBaseline();
+  if (!activeState) {
+    nativeBgSuspended = true;
+    if (G.state === 'play') togglePause(true);
+    AudioSys.suspend();
+    flushAllSaves();
+  } else {
+    nativeBgSuspended = false;
+    windowFocused = true;
+    if (G.state !== 'pause') {
+      AudioSys.resume();
+      AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
+    }
+  }
+  needsRender = true;
+});
+
+// Android 硬件返回键契约（NaiwaNativePlugin）：返回 'handled' 留在应用内，返回 'background' 原生 moveTaskToBack(true)
+window.__naiwaNativeBack = function __naiwaNativeBack() {
+  try {
+    const sendEsc = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    if (window.UpdateClient && window.UpdateClient.getState && window.UpdateClient.getState().panelOpen) {
+      if (typeof window.UpdateClient.closePanel === 'function') window.UpdateClient.closePanel();
+      else sendEsc();
+      return 'handled';
+    }
+    if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen && AchievementSys.isModalOpen()) {
+      if (typeof AchievementSys.handleEscape === 'function') AchievementSys.handleEscape();
+      else AchievementSys.closeModal();
+      return 'handled';
+    }
+    if (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen && ShopSys.isModalOpen()) {
+      if (typeof ShopSys.handleEscape === 'function') ShopSys.handleEscape();
+      else ShopSys.closeModal();
+      return 'handled';
+    }
+    if (typeof DirectorSys !== 'undefined' && DirectorSys.isModalOpen && DirectorSys.isModalOpen()) {
+      sendEsc();
+      return 'handled';
+    }
+    if (typeof posterModalOpen !== 'undefined' && posterModalOpen) { closePosterModal(); return 'handled'; }
+    if (G.state === 'play') { togglePause(true); return 'handled'; }
+    if (G.state === 'pause') { togglePause(false); return 'handled'; }
+    if (G.state === 'over') { showMenu(); return 'handled'; }
+    if (G.state === 'intro') {
+      const introEl = document.getElementById('intro');
+      if (introEl) introEl.classList.add('hidden');
+      showMenu();
+      return 'handled';
+    }
+    // 祝福三选一 / 被抓过场：不退出对局也不杀 WebView，保持当前状态交给玩家继续
+    if (G.state === 'draft' || G.state === 'dying') return 'handled';
+    // menu 态：让原生把 Activity 退到后台而不销毁 WebView（保留资源与 shader 缓存）
+    return 'background';
+  } catch (err) {
+    return 'handled'; // 异常时兜底留在前台，绝不误杀游戏
+  }
+};
 document.getElementById('btn-start').addEventListener('click', startGame);
 document.getElementById('btn-restart').addEventListener('click', startGame);
 document.getElementById('btn-menu').addEventListener('click', showMenu);
@@ -3954,14 +4564,26 @@ document.getElementById('btn-challenge-seed')?.addEventListener('click', async (
 });
 
 /* ---------- resize & loop ---------- */
-let dynPixelScale = 1;
+let lastAppliedW = 0, lastAppliedH = 0, lastAppliedPR = 0;
 function resize() {
   const w = window.innerWidth || 900, h = window.innerHeight || 640;
-  const baseRatio = Math.min(window.devicePixelRatio || 1, handheld ? 1.3 : 1.5,
-    Math.max(0.75, Math.sqrt(1250000 / (w * h))));
-  const pixelRatio = Math.max(0.55, baseRatio * dynPixelScale);
-  if (pixelRatio !== renderer.getPixelRatio()) renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(w, h);
+  let pixelRatio;
+  if (PerfPolicy) {
+    pixelRatio = PerfPolicy.computePixelRatio({
+      width: w, height: h, dpr: window.devicePixelRatio || 1,
+      coarse: handheld, preset: effectiveTier,
+      dynScale: userPreset === 'auto' ? (autoState.scale ?? 1) : 1,
+    }).pixelRatio;
+  } else {
+    const cap = tierCfg ? (handheld ? tierCfg.pixelCapMobile : tierCfg.pixelCapDesktop) : 1.5;
+    const maxMP = tierCfg ? (handheld ? tierCfg.maxMPMobile : tierCfg.maxMPDesktop) : 2.2;
+    const basePR = Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(maxMP / (w * h)));
+    pixelRatio = Math.max(0.6, basePR * dynPixelScale);
+  }
+  const prChanged = Math.abs(pixelRatio - lastAppliedPR) > 1e-4;
+  if (prChanged) { renderer.setPixelRatio(pixelRatio); lastAppliedPR = pixelRatio; }
+  if (prChanged || w !== lastAppliedW || h !== lastAppliedH || renderer.domElement.width === 0) renderer.setSize(w, h);
+  lastAppliedW = w; lastAppliedH = h;
   postFX.resize(w, h, renderer.getPixelRatio());
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -3975,45 +4597,154 @@ if (window.visualViewport && typeof window.visualViewport.addEventListener === '
 window.addEventListener('orientationchange', () => setTimeout(resize, 120));
 resize();
 
+let contextLost = false, windowFocused = true, nativeBgSuspended = false, visualUiAccum = 0, perfHudClock = 0;
+const perfWinDeltas = [];
+const fxVignetteEl = document.getElementById('fx-vignette');
+let lastVigKey = 'off';
+renderer.domElement.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  contextLost = true;
+  if (G.state === 'play') togglePause(true);
+  AudioSys.suspend();
+  try { toastNotice('图形上下文丢失，正在恢复…', 5000); } catch (err) {}
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  contextLost = false;
+  try { Models.refreshStudioEnv(renderer, [scene, homeStage ? homeStage.scene : null]); } catch (err) {}
+  postFX.release?.();
+  lastAppliedW = 0; lastAppliedPR = 0;
+  resize();
+  lastTime = performance.now();
+  resetAutoBaseline();
+  needsRender = true;
+  try { toastNotice('图形显示已恢复', 2000); } catch (err) {}
+});
+
+
+function updateVignetteDom() {
+  if (!fxVignetteEl) return;
+  if (bloomEnabled || G.state !== 'play' || contextLost) {
+    if (lastVigKey !== 'off') { fxVignetteEl.style.opacity = '0'; lastVigKey = 'off'; }
+    return;
+  }
+  const dangerAmt = G.grace > 0 ? Math.min(1, 0.55 + 0.45 * Math.min(1, G.grace / 2)) : 0;
+  const overAmt = G.duskBlend || 0;
+  let edge = 'rgba(236, 38, 30, .55)', op = 0, kind = '0';
+  if (dangerAmt > 0.01) {
+    kind = 'danger';
+    op = Math.min(0.85, 0.15 + dangerAmt * 0.65);
+    edge = 'rgba(236, 38, 30, .58)';
+  } else if (overAmt > 0.04) {
+    kind = 'over';
+    op = overAmt * 0.48;
+    edge = 'rgba(210, 52, 140, .52)';
+  }
+  const key = kind + ':' + op.toFixed(2);
+  if (key !== lastVigKey) {
+    lastVigKey = key;
+    fxVignetteEl.style.setProperty('--fx-edge', edge);
+    fxVignetteEl.style.opacity = op.toFixed(2);
+  }
+}
+
+function updatePerfHud(rawDeltaMs) {
+  if (!perfHudEnabled || !perfHudEl) return;
+  if (rawDeltaMs > 0 && rawDeltaMs < 2000) perfWinDeltas.push(rawDeltaMs);
+  perfHudClock += rawDeltaMs;
+  if (perfHudClock < 250) return;
+  perfHudClock = 0;
+  const n = perfWinDeltas.length;
+  if (n > 0) {
+    let sum = 0;
+    for (const v of perfWinDeltas) sum += v;
+    const avg = sum / n;
+    lastFpsMeasured = Math.round(1000 / Math.max(0.5, avg));
+    const sorted = perfWinDeltas.slice().sort((a, b) => a - b);
+    lastP95Measured = Number(sorted[Math.min(n - 1, Math.floor(n * 0.95))].toFixed(1));
+    perfWinDeltas.length = 0;
+  }
+  const pr = renderer.getPixelRatio();
+  const cw = renderer.domElement.width, ch = renderer.domElement.height;
+  const tierTxt = TIER_CN[effectiveTier] || effectiveTier;
+  const modeTxt = userPreset === 'auto' ? ('自动(' + tierTxt + ')') : tierTxt;
+  const fpsLabel = targetFpsMode === 'refresh' ? '高刷' : targetFpsMode;
+  const txt = 'FPS ' + lastFpsMeasured + '  P95 ' + lastP95Measured + 'ms\nDraw ' + lastFrameDrawCalls + '  ' + cw + '×' + ch + ' (' + pr.toFixed(2) + 'x)\n' + modeTxt + ' · ' + fpsLabel;
+  if (txt !== lastPerfHudText) { lastPerfHudText = txt; perfHudEl.textContent = txt; }
+}
+
 let lastTime = performance.now();
-let perfAccumMs = 0, perfFrameCount = 0;
 let bodyInRun = false;
 let artLoadScheduled = false;
 function loop(now) {
   requestAnimationFrame(loop);
+  // 切后台/失焦窗口/上下文丢失：直接挂起所有逻辑与渲染，恢复时重置帧间隔与自动画质基线
+  if (document.hidden || contextLost || !windowFocused) { lastTime = now; capNextDue = 0; return; }
   const rawDeltaMs = now - lastTime;
+  // 相位网格限帧（省电30 / 标准60）：对齐理想 fps 网格时刻并在非 60 整数倍刷新率（75/90/100Hz）下自动交替跳 1/2 帧，
+  // 平均帧率真正贴近 60（旧阈值法在 90Hz 屏幕会掉到 45 FPS、75Hz 掉到 37.5 FPS）；
+  // 跳过时不更新 lastTime，下次渲染 dt 累计完整物理时长，跑速与 Q5 完全一致；落后一整帧时对齐到 now+interval 防连发追赶
+  if (fpsIntervalMs > 0) {
+    if (capNextDue === 0 || now - capNextDue > 120) capNextDue = now;
+    if (now < capNextDue - 1.8) return;
+    capNextDue += fpsIntervalMs;
+    if (capNextDue <= now) capNextDue = now + fpsIntervalMs;
+  } else {
+    capNextDue = 0;
+  }
   const dt = Math.max(0, Math.min(0.05, rawDeltaMs / 1000));
   lastTime = now;
   const inRunNow = G.state === 'play';
   if (inRunNow !== bodyInRun) {
     bodyInRun = inRunNow;
     document.body.classList.toggle('in-run', bodyInRun);
+    resetAutoBaseline();
   }
-  // 手机端动态分辨率调节：帧率偏低时自动降内部分辨率保流畅，富余时再回升
-  const autoQualityOn = (typeof DirectorSys !== 'undefined') ? DirectorSys.autoQualityEnabled() : false;
-  if (autoQualityOn && inRunNow && rawDeltaMs > 0 && rawDeltaMs < 180) {
-    perfAccumMs += rawDeltaMs;
-    perfFrameCount++;
-    if (perfAccumMs >= 1400 && perfFrameCount >= 8) {
-      const avgMs = perfAccumMs / perfFrameCount;
-      const prevScale = dynPixelScale;
-      if (avgMs > 23.8 && dynPixelScale > 0.65) dynPixelScale = Math.max(0.65, +(dynPixelScale - 0.10).toFixed(2));
-      else if (avgMs < 18.2 && dynPixelScale < 1) dynPixelScale = Math.min(1, +(dynPixelScale + 0.06).toFixed(2));
-      if (dynPixelScale !== prevScale) resize();
-      perfAccumMs = 0; perfFrameCount = 0;
+
+  // 自动画质控制器：仅 auto 预设且开启自动画质时在局内按窗口 median/p90 评估，先调内部分辨率再调档位（完全静默）
+  const autoQualityOn = userPreset === 'auto' ? (typeof DirectorSys !== 'undefined' ? DirectorSys.autoQualityEnabled() : true) : false;
+  if (PerfPolicy && autoQualityOn && inRunNow && rawDeltaMs > 0 && rawDeltaMs < 2000) {
+    autoWinSamples.push(rawDeltaMs);
+    autoWinMs += rawDeltaMs;
+    if (autoWinMs >= 1200 && autoWinSamples.length >= 8) {
+      const sorted = autoWinSamples.slice().sort((a, b) => a - b);
+      const medianMs = sorted[Math.floor(sorted.length / 2)];
+      const p90Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
+      const avgMs = autoWinMs / sorted.length;
+      const targetFps = targetFpsMode === '30' ? 30 : 60;
+      const res = PerfPolicy.stepAutoControl(autoState, {
+        medianMs, avgMs, p90Ms, windowMs: autoWinMs, targetFps,
+        forceBaselineReset: autoBaselineDirty,
+      });
+      autoBaselineDirty = false;
+      autoState = res.state;
+      autoWinSamples.length = 0; autoWinMs = 0;
+      if (res.changed) {
+        const prevTier = effectiveTier;
+        dynPixelScale = autoState.scale;
+        computeQualityTier();
+        if (effectiveTier !== prevTier) applyQualityPreset('auto', { persist: false, doResize: true });
+        else resize();
+      }
     }
   } else {
-    perfAccumMs = 0; perfFrameCount = 0;
+    autoWinSamples.length = 0; autoWinMs = 0;
+    if (!inRunNow) autoBaselineDirty = true;
   }
+
+  renderer.info.reset();
   if (G.state === 'menu' && homeStage) {
     G.t += dt;
-    ensureWorld();
+    if (streetKitReady) ensureWorld();
     Models.setWorldBend(0, 0, homeStage.camera);
     Models.setDuskGlow(0);
     updateCharacterRims(dt, true);
     speedLines.mesh.visible = false;
     homeStage.update(dt, { player, chaser, runnerRig, chaserRig, chaserBackup, actorShadows });
-    if (bloomEnabled) {
+    if (!prewarmGpuDone) {
+      // 预热完成前不在主画布整屏绘制（#boot-backdrop 覆盖，玩家看到的是进度页），杜绝首帧一次性编译整场景
+      renderer.info.reset();
+      needsRender = true;
+    } else if (bloomEnabled) {
       postFX.render(homeStage.scene, homeStage.camera, {
         bloom: homeStage.isFitting() ? 0.28 : 0.32,
         danger: 0, overdrive: 0, chroma: 0, time: G.t,
@@ -4021,6 +4752,7 @@ function loop(now) {
     } else {
       renderer.render(homeStage.scene, homeStage.camera);
     }
+    lastFrameDrawCalls = renderer.info.render.calls;
     needsRender = false;
   } else {
     if (G.state !== 'pause' && G.state !== 'over' && G.state !== 'draft') {
@@ -4029,9 +4761,10 @@ function loop(now) {
       updateActorShadows(chaserSurface);
       needsRender = true;
     }
-    if (needsRender) {
+    if (needsRender && prewarmGpuDone) {
       Models.setWorldBend(G.bendX, G.bendY, camera);
       Models.setDuskGlow(G.duskBlend || 0);
+      renderer.info.reset();
       if (bloomEnabled) {
         const overAmt = G.duskBlend || 0;
         const bloomStr = 0.32 + overAmt * 0.22 + (G.sprint > 0 ? 0.14 : 0) + G.shieldImpact * 0.18;
@@ -4045,15 +4778,20 @@ function loop(now) {
       } else {
         renderer.render(scene, camera);
       }
+      lastFrameDrawCalls = renderer.info.render.calls;
       needsRender = false;
     }
   }
-  if (typeof DirectorSys !== 'undefined') DirectorSys.updateVisuals(dt);
-  pollGamepad();
-  if (!artLoadScheduled) {
-    artLoadScheduled = true;
-    requestAnimationFrame(() => setTimeout(loadGameArt, 0));
+  updateVignetteDom();
+  if (typeof DirectorSys !== 'undefined') {
+    if (inRunNow || G.state === 'menu') DirectorSys.updateVisuals(dt);
+    else {
+      visualUiAccum += dt;
+      if (visualUiAccum >= 0.2) { DirectorSys.updateVisuals(visualUiAccum); visualUiAccum = 0; }
+    }
   }
+  pollGamepad();
+  updatePerfHud(rawDeltaMs);
 }
 
 /* ---------- 导演模式宿主桥接 / 手柄 / 调试桥 ---------- */
@@ -4093,11 +4831,20 @@ function clearNearColliders(radius = 6, halfW = 1.5) {
   }
 }
 let gpLatchL = false, gpLatchR = false, gpPrevBtn = {};
+let hasGamepad = false, lastGamepadProbeMs = 0;
+window.addEventListener('gamepadconnected', () => { hasGamepad = true; });
+window.addEventListener('gamepaddisconnected', () => { hasGamepad = false; lastGamepadProbeMs = 0; });
 function pollGamepad() {
   if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+  const nowMs = performance.now();
+  if (!hasGamepad) {
+    if (nowMs - lastGamepadProbeMs < 1000) return;
+    lastGamepadProbeMs = nowMs;
+  }
   let gp = null;
   try { const pads = navigator.getGamepads(); for (const p of pads) { if (p && p.connected) { gp = p; break; } } } catch (e) { return; }
-  if (!gp) return;
+  if (!gp) { hasGamepad = false; return; }
+  hasGamepad = true;
   const ax = (gp.axes && gp.axes.length) ? gp.axes[0] : 0;
   const B = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
   const dL = B(14), dR = B(15);
@@ -4132,8 +4879,9 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.7.0',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.0',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
+  flushSave: flushAllSaves,
 };
 // 测试专用钩子：仅 http + 127.0.0.1/localhost + ?test=1 + 非桌面桥 + 非 Capacitor 原生环境才挂载
 const NAIWA_TEST_ENV = (() => {
@@ -4148,6 +4896,34 @@ const NAIWA_TEST_ENV = (() => {
 })();
 if (NAIWA_TEST_ENV) {
   window.__NAIWA_TEST__ = {
+    isBootReady: () => bootReady,
+    setQualityPreset(p) { applyQualityPreset(p); },
+    setFpsCap(mode) {
+      targetFpsMode = (mode === '30' || mode === 'refresh') ? mode : '60';
+      fpsIntervalMs = targetFpsMode === '30' ? 1000 / 30 : (targetFpsMode === 'refresh' ? 0 : 1000 / 60);
+      capNextDue = 0;
+      lastTime = performance.now();
+      resetAutoBaseline();
+    },
+    getQualityInfo() {
+      return {
+        userPreset, effectiveTier, bloomEnabled, pixelRatio: renderer.getPixelRatio(),
+        internalWidth: renderer.domElement.width, internalHeight: renderer.domElement.height,
+        fpsMode: targetFpsMode, autoTier: autoState.tier, autoScale: autoState.scale,
+        postRTAllocated: Boolean(postFX && tierCfg && tierCfg.postFX && bloomEnabled),
+        geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+      };
+    },
+    getPerfStats() {
+      return {
+        lastDrawCalls: lastFrameDrawCalls, fps: lastFpsMeasured, p95: lastP95Measured,
+        geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+        programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        poolTotal: Object.values(pool).reduce((s, l) => s + l.length, 0),
+        objects: G.objects.length, buildings: G.buildings.length,
+      };
+    },
+    startDirectPlay() { if (!bootReady) return false; enterPlayDirect(true); return true; },
     snapshot() {
       const dir = DirectorSys._debugState();
       const counts = {};
@@ -4169,6 +4945,19 @@ if (NAIWA_TEST_ENV) {
     setDebug(v = true) { G.debugRun = !!v; },
     freezeSpawn(v = true) { G.debugFreezeSpawn = !!v; if (v) { for (let i = G.objects.length - 1; i >= 0; i--) { const o = G.objects[i]; if (o && !TRUCK_TYPES[o.type]) { release(o); G.objects.splice(i, 1); } } } },
     noDraft(v = true) { G.debugNoDraft = !!v; },
+    getPoolSafety() {
+      let poolTotal = 0, poolCapSum = 0, overCapKeys = [], sceneryOverCap = 0;
+      for (const [k, arr] of Object.entries(pool)) {
+        poolTotal += arr.length;
+        const idx = k.indexOf(':');
+        const kind = idx >= 0 ? k.slice(0, idx) : k, type = idx >= 0 ? k.slice(idx + 1) : '';
+        const cap = poolCapForKind(kind, type);
+        poolCapSum += cap;
+        if (arr.length > cap) overCapKeys.push([k, arr.length, cap]);
+      }
+      for (const arr of Object.values(sceneryPools)) if (arr.length > SCENERY_POOL_MAX) sceneryOverCap++;
+      return { poolTotal, poolCapSum, overCapKeys, sceneryOverCap };
+    },
     setInvuln(sec = 999) { G.invuln = Number(sec) || 0; },
     jumpToDistance(d) {
       G.debugRun = true;
@@ -4208,5 +4997,7 @@ if (NAIWA_TEST_ENV) {
   };
 }
 
+// GLB 网络缓冲早在 boot.js t≈0 并行预取；脚本执行完立刻启动解析与真预热，不等额外 rAF/setTimeout
+if (!artLoadScheduled) { artLoadScheduled = true; loadGameArt(); }
 requestAnimationFrame(loop);
 document.documentElement.classList.add('game-mounted');

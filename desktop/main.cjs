@@ -3,6 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
+
+// 兼容模式（用户显式点击「兼容模式启动」重启时携带 --software-webgl）：强制 SwiftShader 软渲染，绕过显卡驱动 WebGL 失败死循环
+const initialArgv = (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv : [];
+if (initialArgv.includes('--software-webgl') && app.commandLine && typeof app.commandLine.appendSwitch === 'function') {
+  app.commandLine.appendSwitch('use-gl', 'angle');
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+}
 const { startStaticServer } = require('./http-server.cjs');
 const { createUpdaterController } = require('./updater-core.cjs');
 
@@ -149,6 +157,16 @@ function withTimeout(promise, ms, fallbackValue) {
 
 function flushWithTimeout(ms = 1500) {
   return withTimeout(flushRendererState(), ms, undefined).catch(() => {});
+}
+
+async function relaunchSoftwareGLMode() {
+  try {
+    await flushWithTimeout(800);
+    const rawArgv = (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv : [];
+    const cleanArgs = rawArgv.slice(1).filter(a => a !== '--software-webgl');
+    app.relaunch({ args: [...cleanArgs, '--software-webgl'] });
+    setTimeout(() => { try { app.quit(); } catch {} }, 80);
+  } catch {}
 }
 
 function registerIpcHandlers(controller) {
@@ -573,12 +591,41 @@ async function bootstrap() {
     },
   });
 
-  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
-    let targetOrigin = null;
+  // 加载期 backgroundThrottling:false 保证预热不被遮挡卡死；bootReady 真就绪（按钮解锁）后恢复后台节流，避免遮挡空转耗电
+  let throttlePolls = 0;
+  const restoreThrottleTimer = setInterval(() => {
     try {
-      targetOrigin = new URL(String(navigationUrl || '')).origin;
+      throttlePolls++;
+      if (throttlePolls > 55 || !mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents || typeof mainWindow.webContents.executeJavaScript !== 'function') {
+        clearInterval(restoreThrottleTimer);
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setBackgroundThrottling(true);
+        return;
+      }
+      Promise.resolve(mainWindow.webContents.executeJavaScript(
+        "(() => { const b = document.getElementById('btn-start'); return !!(b && !b.disabled && window.NaiwaGameBridge); })()", true,
+      )).then(ready => {
+        if (!ready || !mainWindow || mainWindow.isDestroyed()) return;
+        clearInterval(restoreThrottleTimer);
+        mainWindow.webContents.setBackgroundThrottling(true);
+      }).catch(() => {});
+    } catch {}
+  }, 1500);
+  if (restoreThrottleTimer && typeof restoreThrottleTimer.unref === 'function') restoreThrottleTimer.unref();
+  try { mainWindow.on('closed', () => clearInterval(restoreThrottleTimer)); } catch {}
+
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    let targetUrl = null, targetOrigin = null;
+    try {
+      targetUrl = new URL(String(navigationUrl || ''));
+      targetOrigin = targetUrl.origin;
     } catch {
       targetOrigin = null;
+    }
+    // 软渲染兼容模式重启：本地渲染端跳转内部保留路径触发原生 relaunch（无需新增 preload 暴露面）
+    if (targetUrl && targetOrigin && targetOrigin === serverOrigin && targetUrl.pathname === '/__naiwa-relaunch-software-gl') {
+      event.preventDefault();
+      void relaunchSoftwareGLMode();
+      return;
     }
     if (targetOrigin && targetOrigin === serverOrigin) return;
     event.preventDefault();

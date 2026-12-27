@@ -11,12 +11,14 @@
 <title>奶娃快跑 · 热梗跑酷</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='88'%3E%F0%9F%8D%BC%3C/text%3E%3C/svg%3E">
 <link id="font-zcool" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" media="print">
-<link rel="stylesheet" href="style.css?v=1.7.0">
-<link rel="preload" href="game.js?v=1.7.0" as="script">
+<link rel="stylesheet" href="style.css?v=1.8.0">
+<link rel="preload" href="game.js?v=1.8.0" as="script">
 </head>
 <body>
 <div id="stage">
   <div id="boot-backdrop" aria-hidden="true"></div>
+  <div id="fx-vignette" aria-hidden="true"></div>
+  <div id="perf-hud" class="hidden" aria-hidden="true"></div>
   <div id="popups"></div>
   <div id="coach" class="hidden" role="status"></div>
 
@@ -96,7 +98,7 @@
         <button type="button" class="skill-chip" data-skill="guardian" aria-pressed="false" title="奶霸护体：+2光盾+6秒强磁吸">🛡️ 护体</button>
       </div>
       <div class="home-actions">
-        <button id="btn-start" class="home-start"><span id="start-label">开跑</span><span class="start-arrow" aria-hidden="true">→</span></button>
+        <button id="btn-start" class="home-start" disabled aria-busy="true"><span id="start-label">加载中…</span><span class="start-arrow" aria-hidden="true">→</span></button>
         <div class="best-line"><small>最佳</small><strong><span id="best-menu">0</span><small>米</small></strong></div>
       </div>
       <div class="home-ach-row">
@@ -134,7 +136,7 @@
       </div>
     </div>
     <button id="btn-version-update" class="version-pill-btn" type="button" aria-label="版本信息，点击检查更新" title="点击检查更新">
-      <span class="version-dot" aria-hidden="true"></span><span id="update-version-label">v1.7.0</span>
+      <span class="version-dot" aria-hidden="true"></span><span id="update-version-label">v1.8.0</span>
     </button>
   </div>
 
@@ -165,7 +167,8 @@
     </div>
     <div class="pause-quality" aria-label="画质设置">
       <span class="pause-volume-label">画质</span>
-      <button id="btn-gfx-toggle" type="button" class="gfx-toggle-btn">✨ 高画质</button>
+      <button id="btn-gfx-toggle" type="button" class="gfx-toggle-btn">✨ 标准</button>
+      <small id="gfx-effective-note" class="gfx-effective-note">自动（当前：标准）</small>
     </div>
     <div id="pause-build-info" class="pause-build-info"></div>
     <div class="over-btns">
@@ -244,7 +247,10 @@
           <label class="setting-row"><span><strong>减少动态效果</strong><small>降低震屏、闪光与粒子强度（适合易晕玩家）</small></span><input type="checkbox" id="chk-setting-motion"></label>
           <label class="setting-row"><span><strong>高对比预警</strong><small>危险预警加粗符号与边框，色弱更友好</small></span><input type="checkbox" id="chk-setting-contrast"></label>
           <label class="setting-row"><span><strong>触觉震动</strong><small>支持设备碰撞与技能震动反馈</small></span><input type="checkbox" id="chk-setting-haptics" checked></label>
-          <label class="setting-row"><span><strong>自动画质调节</strong><small>帧率偏低时自动降低内部分辨率保流畅</small></span><input type="checkbox" id="chk-setting-autoquality" checked></label>
+          <label class="setting-row"><span><strong>自动画质调节</strong><small>画质选「自动」时按实测帧间隔静默微调分辨率与档位</small></span><input type="checkbox" id="chk-setting-autoquality" checked></label>
+          <label class="setting-row setting-select-row"><span><strong>画质预设</strong><small id="gfx-effective-label">当前生效：标准</small></span><select id="select-gfx-preset"><option value="auto">🔄 自动</option><option value="lite">⚡ 流畅</option><option value="standard">✨ 标准</option><option value="high">💎 高画质</option></select></label>
+          <label class="setting-row setting-select-row"><span><strong>帧率上限</strong><small>默认锁稳 60 帧；高刷档跟随屏幕刷新率</small></span><select id="select-fps-cap"><option value="60">✨ 标准 60 FPS</option><option value="30">🍃 省电 30 FPS</option><option value="refresh">🚀 高刷（跟随屏幕）</option></select></label>
+          <label class="setting-row"><span><strong>性能监控浮层</strong><small>显示 FPS / P95 / 真实 Draw Call / 内部分辨率（默认关闭）</small></span><input type="checkbox" id="chk-setting-perf-hud"></label>
           <div class="settings-action-row">
             <button id="btn-settings-update" type="button" class="mini-btn">🔄 检查游戏更新</button>
           </div>
@@ -413,18 +419,19 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
-<script src="save-system.js?v=1.7.0"></script>
-<script src="version.js?v=1.7.0"></script>
-<script src="models.js?v=1.7.0"></script>
-<script src="home-stage.js?v=1.7.0"></script>
-<script src="audio.js?v=1.7.0"></script>
-<script src="achievements.js?v=1.7.0"></script>
-<script src="shop.js?v=1.7.0"></script>
-<script src="director-core.js?v=1.7.0"></script>
-<script src="track-safety.js?v=1.7.0"></script>
-<script src="platform.js?v=1.7.0"></script>
-<script src="director.js?v=1.7.0"></script>
-<script src="boot.js?v=1.7.0"></script>
-<script src="update-client.js?v=1.7.0"></script>
+<script src="save-system.js?v=1.8.0"></script>
+<script src="version.js?v=1.8.0"></script>
+<script src="models.js?v=1.8.0"></script>
+<script src="home-stage.js?v=1.8.0"></script>
+<script src="audio.js?v=1.8.0"></script>
+<script src="achievements.js?v=1.8.0"></script>
+<script src="shop.js?v=1.8.0"></script>
+<script src="director-core.js?v=1.8.0"></script>
+<script src="track-safety.js?v=1.8.0"></script>
+  <script src="perf-policy.js?v=1.8.0"></script>
+<script src="platform.js?v=1.8.0"></script>
+<script src="director.js?v=1.8.0"></script>
+<script src="boot.js?v=1.8.0"></script>
+<script src="update-client.js?v=1.8.0"></script>
 </body>
 </html>

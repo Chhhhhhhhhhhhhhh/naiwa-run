@@ -322,11 +322,18 @@ const ShopSys = (() => {
     return item.price || 0;
   }
 
+  // 缓存上次计算的 3 个升级等级：道具升级/导入重置时数值变化自动失效，循环内调用零对象分配
+  let modCacheLv = [-1, -1, -1];
+  let modCacheObj = null;
   function getModifiers() {
     const magnetLv = data.levels.magnet_lv || 0;
     const rocketLv = data.levels.rocket_lv || 0;
     const shieldLv = data.levels.shield_lv || 0;
-    return {
+    if (modCacheObj && modCacheLv[0] === magnetLv && modCacheLv[1] === rocketLv && modCacheLv[2] === shieldLv) {
+      return modCacheObj;
+    }
+    modCacheLv = [magnetLv, rocketLv, shieldLv];
+    modCacheObj = {
       magnetLv,
       rocketLv,
       shieldLv,
@@ -335,6 +342,7 @@ const ShopSys = (() => {
       sprintDuration: 7 + rocketLv * 1.0,
       shieldThrowBonus: shieldLv * 10,
     };
+    return modCacheObj;
   }
 
   function getEquippedSkins() {
@@ -627,30 +635,44 @@ const ShopSys = (() => {
     return true;
   }
 
+  const badgeDom = {};
+  function setNodeText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
   function syncEntryBadges() {
     if (typeof document === 'undefined') return;
-    const menuCount = document.getElementById('shop-menu-bottles');
-    if (menuCount) menuCount.textContent = `🍼 ${data.bottles}`;
+    if (!badgeDom.init) {
+      badgeDom.init = true;
+      badgeDom.menu = document.getElementById('menu');
+      badgeDom.shopMenu = document.getElementById('shop-menu-bottles');
+      badgeDom.homeBottles = document.getElementById('bottles-menu');
+      badgeDom.overTotal = document.getElementById('final-total-coins');
+      badgeDom.shopSub = document.getElementById('shop-menu-sub');
+    }
+    // 跑图时菜单/结算入口隐藏，只写值发生变化的可见 DOM，避免磁吸每秒 60–160 次无意义文本节点替换
+    const menuVisible = !badgeDom.menu || !badgeDom.menu.classList.contains('hidden');
+    if (menuVisible) {
+      setNodeText(badgeDom.shopMenu, `🍼 ${data.bottles}`);
+      setNodeText(badgeDom.homeBottles, String(data.bottles));
+    }
 
-    const homeBottles = document.getElementById('bottles-menu');
-    if (homeBottles) homeBottles.textContent = String(data.bottles);
+    setNodeText(badgeDom.overTotal, String(data.bottles));
 
-    const overTotal = document.getElementById('final-total-coins');
-    if (overTotal) overTotal.textContent = String(data.bottles);
-
-    const shopSub = document.getElementById('shop-menu-sub');
-    if (shopSub) {
+    const shopSub = badgeDom.shopSub;
+    if (shopSub && menuVisible) {
       const armed = getArmedBoosts();
       const armedCount = (armed.startShield ? 1 : 0) + (armed.startRocket ? 1 : 0) + (armed.doubleMilk ? 1 : 0);
       const skinCount = Object.keys(data.equippedSkins).filter(k => data.equippedSkins[k]).length;
+      let nextText = '';
       if (armedCount > 0) {
-        shopSub.textContent = `待出战 ${armedCount}`;
+        nextText = `待出战 ${armedCount}`;
       } else if (skinCount > 0) {
-        shopSub.textContent = `装扮 ${skinCount}`;
+        nextText = `装扮 ${skinCount}`;
       } else {
         const ownedCount = getOwnedTotalCount();
-        shopSub.textContent = ownedCount > 0 ? `已拥 ${ownedCount}` : '道具 · 升级';
+        nextText = ownedCount > 0 ? `已拥 ${ownedCount}` : '道具 · 升级';
       }
+      setNodeText(shopSub, nextText);
     }
   }
 

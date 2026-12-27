@@ -1,6 +1,6 @@
 {
   "name": "naiwa-run",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "description": "奶娃快跑 · 导演狂欢 3D 热梗跑酷（网页 / Windows / Android）",
   "main": "desktop/main.cjs",
@@ -24,7 +24,10 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "playwright": "1.66.1",
-    "qrcode": "1.5.4"
+    "qrcode": "1.5.4",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1"
   },
   "build": {
     "appId": "com.naiwa.run",
@@ -45,6 +48,7 @@
       "shop.js",
       "director-core.js",
       "track-safety.js",
+      "perf-policy.js",
       "save-system.js",
       "version.js",
       "platform.js",
