@@ -1,36 +1,36 @@
 {
   "schema": 1,
-  "version": "1.8.2",
-  "versionCode": 1008002,
-  "tag": "v1.8.2",
-  "publishedAt": "2026-12-27T11:30:12.442Z",
+  "version": "1.8.3",
+  "versionCode": 1008003,
+  "tag": "v1.8.3",
+  "publishedAt": "2026-12-27T13:08:29.330Z",
   "minSupportedVersion": "1.0.0",
   "notes": [
-    "这是一次稳定性与数据安全大修版本：集中修掉全平台排查出的 2 个 P0 恶性 Bug 与 一批 P1 数据丢失、软锁、后台裸跑、公平性偏移和安装失败问题。不改动关卡难度与核心玩法手感，老存档与覆盖安装均兼容。",
+    "这是一次模型加载可靠性修复：首页和局内看到的「圆球头 + 圆柱身体 + 方块腿」豆包老师、方块几何障碍物，其实不是角色原模型，而是 GLB 加载失败时启用的程序化备用造型。本版让失败的素材自动绕过坏缓存重试、启动后继续后台自愈并无刷新热替换",
     "> 💡 在线试玩（网页版已同步更新）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/",
     "> 🏠 官方网站：https://waitaoxiao985.github.io/naiwa-run-official/",
-    "根因：桌面版内置本地 HTTP 服务过去每次启动都绑定随机空闲端口，而浏览器内核的 localStorage 按 127.0.0.1:端口 隔离存档。重启端口一变，上一次存档就读不到了（显卡兼容模式重启也会触发）。",
-    "修复：",
-    "固定端口持久化：首次选定端口（默认 37911，被占则顺延选一次）写入 userData/naiwa-server-port.json，之后每次启动永远复用同一端口，origin 终身恒定，重启、兼容模式重启都不再丢档。",
-    "老玩家旧存档自动找回：自动扫描本机 LevelDB 历史 127.0.0.1 端口，用同一主窗口临时切到旧端口读出奶瓶商店、成就、纪录与导演数据，回到当前 origin 只补缺合并、绝不覆盖新数据，并用迁移标记防止重复执行。升级到 v1.8",
-    "根因：12 个祝福升满（24 级）+ 3 个组合进化共 27 次有效抽卡后，超长局或里程碑叠加的第 28 次抽卡会开出 0 张选项，但游戏照样进入 draft 抽卡状态——而 draft 状态屏蔽 Esc、手柄和 Android 返回键、也"
+    "游戏里的豆包老师真实模型是 assets/doubao-teacher.glb（带完整五官、头发、西装、红围巾和 5 段骨骼动画）；models.js 里的 Models.doubaoFallback() 用圆柱身体 + 圆球头 + 方块腿",
+    "当某个 GLB 下载失败、解析失败或 20 秒超时时，游戏会诚实降级：首页出现备用豆包老师，左下角显示「可以开跑，部分素材使用备用造型」，控制台打印 资源加载失败，已启用备用模型 assets/doubao-teacher.glb。",
+    "旧版 boot.js 预取用了 cache: 'force-cache'，一旦浏览器缓存落进坏响应（旧 404、截断文件或部署间隙的 HTML 错误页），之后每次打开都会直接复用坏缓存；而失败后又只有一次普通重试，于是豆包老师会「老是」变回",
+    "启动预取从 cache: 'force-cache' 改为 cache: 'no-cache'，走 ETag 条件校验：文件没变仍返回 304 省流量，缓存里是坏响应则会立刻重新拿到正确 GLB。",
+    "预取 / 解析 / 安装任一步失败，立即改用带 retry 时间戳参数 + cache: 'reload' 的新地址绕过浏览器缓存重试（启动期最多 3 次尝试，含 350ms / 1100ms 退避），坏缓存场景在启动阶段就能恢复高清豆包老"
   ],
-  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.2",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.3",
   "web": {
-    "version": "1.8.2",
+    "version": "1.8.3",
     "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
   },
   "windows": {
     "fileName": "NaiwaRun-Setup.exe",
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun-Setup.exe",
-    "sha256": "f273139351d517c04a74b6f1d5a76db1d3715bc381068dc5e9c1e635a4d9e717",
-    "size": 123947382
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/NaiwaRun-Setup.exe",
+    "sha256": "ee3fa76a05b7f7fd93178dfa2b0814efadcc4c67aea7a8a8b72f2c255c6f0f9d",
+    "size": 123951553
   },
   "android": {
     "fileName": "NaiwaRun.apk",
-    "versionCode": 1008002,
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun.apk",
-    "sha256": "1d2d754597b11d56eedc2f4cca09e2327a7f4ea9b7f6100e9746d3320213f2e1",
-    "size": 6645721
+    "versionCode": 1008003,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/NaiwaRun.apk",
+    "sha256": "766b03b0efe34dc55e3fd305a863dfda6ad6475a4fdb47330f6f71d692c1d53d",
+    "size": 6648881
   }
 }
