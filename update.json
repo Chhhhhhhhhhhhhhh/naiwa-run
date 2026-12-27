@@ -1,36 +1,36 @@
 {
   "schema": 1,
-  "version": "1.7.0",
-  "versionCode": 1007000,
-  "tag": "v1.7.0",
-  "publishedAt": "2026-12-26T14:04:06.564Z",
+  "version": "1.8.0",
+  "versionCode": 1008000,
+  "tag": "v1.8.0",
+  "publishedAt": "2026-12-27T07:17:06.418Z",
   "minSupportedVersion": "1.0.0",
   "notes": [
-    "放学别走，这次整条街的剧本归你管！导演狂欢版上线：6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速、每日导演单、60 项成就；同时首次提供 Windows 安装包 与 Android APK，并支持游戏内自动更",
-    "🎬 导演狂欢模式（默认）：保留「经典狂奔」纯净规则；?seed= 同种子好友挑战强制经典规则，公平可比",
-    "🌪️ 6 种随机街道异变：📦 快递爆仓（撞碎软纸箱得奶瓶、跳过来路铁箱）· 🪐 晚风低重力（重力 0.58×，高空奶瓶弧）· 🙋 老师动作查岗（跳/滑/换道答题，超时不惩罚）· 🧲 奶瓶磁场潮汐（外道奶瓶 ×2，2.6 秒翻转）·",
-    "🃏 里程碑三选一「梗祝福」：每 800m 冻结世界抽卡，12 种祝福（弹簧膝盖二段跳、护奶金光免伤、显眼包电池…）+ 3 组金色羁绊进化：银河吸管 / 全场焦点 / 无限加更",
-    "⚡ 主动梗技能：跑前选择 🧨 显眼包冲击（70m 清场甩老师）/ ⏱️ 班主任慢放（5 秒慢动作+大范围磁吸）/ 🛡️ 奶霸护体（+2 光盾+强磁吸），攒满能量按 E 或点右下角圆钮释放",
-    "👻 最佳影子同屏竞速：按模式记录个人最佳轨迹，下一局半透明影子实时比拼，首次反超 +15 能量",
-    "📋 每日导演单 & 60 项成就：每天 3 个离线小目标自动发奖；新增 10 项导演成就与「导演系系主任」「满编梗导大宗师」段位",
-    "🎮 全面优化：奶瓶入账异步合并写盘、自动画质分级调节、手柄支持、减少动态效果 / 高对比预警 / 震动开关、存档码跨端迁移+自动备份+一键撤销、修复跨局延迟弹字等小 Bug"
+    "🍼 《奶娃快跑》v1.8.0 · 流畅度与全平台性能大版本 —— 不换玩法、不改手感、不动赛道随机数，把帧率尖峰、假进度、发烫与跨端体验痛点一次根治！",
+    "🌐 在线试玩（无需安装）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/",
+    "> Q5 保值承诺实测背书：固定种子 seed=20261227 连续 3600 步全程活跃物理/碰撞/生成回放，与从 v1.7.0 git tag 原样解包的旧版跑相同输入，逐步状态滚动哈希与障碍布局哈希 100% 一致（哈希 03826",
+    "画质四档：🤖 自动（默认，按设备与渲染器智能初判、局内先调分辨率再调档完全静默升降）· ⚡ 流畅（直渲无后处理、关天气与角色边缘光）· ✨ 标准（直渲无 Bloom，保留天气与边缘光）· 💎 高画质（轻量 Bloom 后处理）。",
+    "暗角与红晕不降清晰度：直渲档走轻量 DOM 暗角，不占 WebGL 多 pass 后处理。",
+    "三档帧率：省电 30 / 标准 60（默认）/ 高刷（跟随屏幕）。升级为相位网格限帧，在 75Hz / 90Hz / 100Hz 非整数倍屏幕上平均帧率真正贴近目标（旧阈值法在 90Hz 会掉到 45 FPS、75Hz 掉到 37.5 FP",
+    "清晰度只升不降：桌面 1080p 不再被旧像素公式压成 0.776 倍模糊拉伸，恢复原生 1.0（1920×1080）；150% 系统缩放下高画质内部缓冲达 2458×1382。",
+    "自动档信息透明 + 性能浮层：设置与暂停页显示「当前生效」实际档位；可勾选「性能监控浮层」或用 ?perf=1 查看实时 FPS / P95 / 跨 pass Draw / 内部分辨率（默认关闭）。旧 naiwa-gfx-bloom 开关自"
   ],
-  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.7.0",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.0",
   "web": {
-    "version": "1.7.0",
+    "version": "1.8.0",
     "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
   },
   "windows": {
     "fileName": "NaiwaRun-Setup.exe",
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun-Setup.exe",
-    "sha256": "c20df2214ffa0d353fc3a99e18748886f4edb12ca335a25c3a15ea145a51a2bb",
-    "size": 124046093
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.0/NaiwaRun-Setup.exe",
+    "sha256": "fbee669112a5bd7dca096a216b328bdc0bc8da48b734b6e865a3b61f75ae2799",
+    "size": 123940293
   },
   "android": {
     "fileName": "NaiwaRun.apk",
-    "versionCode": 1007000,
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun.apk",
-    "sha256": "ae84aab231b1d7d4e3053b130f3403b496d1da40f2bf6c39336824c88af43ddb",
-    "size": 6683123
+    "versionCode": 1008000,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.0/NaiwaRun.apk",
+    "sha256": "19ad204eda742ce54d4c33d0ff2b503607d30badb54462d54d9c03667a273ca0",
+    "size": 6641621
   }
 }
