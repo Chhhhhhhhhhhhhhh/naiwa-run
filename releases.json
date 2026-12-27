@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-27T08:56:02.506Z",
+  "updatedAt": "2026-12-27T11:30:28.088Z",
   "releases": [
+    {
+      "tag": "v1.8.2",
+      "name": "奶娃快跑 v1.8.2 · 恶性Bug集中修复（桌面存档/卡死软锁/安卓安装）",
+      "publishedAt": "2026-12-27T11:30:25Z",
+      "body": "🍼 奶娃快跑 v1.8.2 · 恶性 Bug 集中修复（桌面丢档 / 卡死软锁 / 安卓安装与后台保护）\n\n这是一次稳定性与数据安全大修版本：集中修掉全平台排查出的 2 个 P0 恶性 Bug 与 一批 P1 数据丢失、软锁、后台裸跑、公平性偏移和安装失败问题。不改动关卡难度与核心玩法手感，老存档与覆盖安装均兼容。\n\n> 💡 在线试玩（网页版已同步更新）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n> 🏠 官方网站：https://waitaoxiao985.github.io/naiwa-run-official/\n\n---\n\n🔴 P0 严重问题修复（强烈建议所有玩家升级）\n\n1. Windows 桌面版「重启后奶瓶/皮肤/成就全没了」彻底修复 + 老存档自动找回\n- 根因：桌面版内置本地 HTTP 服务过去每次启动都绑定随机空闲端口，而浏览器内核的 localStorage 按 127.0.0.1:端口 隔离存档。重启端口一变，上一次存档就读不到了（显卡兼容模式重启也会触发）。\n- 修复：\n  - 固定端口持久化：首次选定端口（默认 37911，被占则顺延选一次）写入 userData/naiwa-server-port.json，之后每次启动永远复用同一端口，origin 终身恒定，重启、兼容模式重启都不再丢档。\n  - 老玩家旧存档自动找回：自动扫描本机 LevelDB 历史 127.0.0.1 端口，用同一主窗口临时切到旧端口读出奶瓶商店、成就、纪录与导演数据，回到当前 origin 只补缺合并、绝不覆盖新数据，并用迁移标记防止重复执行。升级到 v1.8.2 首次打开会自动完成找回。\n\n2. 祝福池抽空后「0 张卡死锁」永久卡死修复\n- 根因：12 个祝福升满（24 级）+ 3 个组合进化共 27 次有效抽卡后，超长局或里程碑叠加的第 28 次抽卡会开出 0 张选项，但游戏照样进入 draft 抽卡状态——而 draft 状态屏蔽 Esc、手柄和 Android 返回键、也没有返回菜单按钮，只能强制杀进程。\n- 修复：检测到祝福池已全部毕业时不再打开抽卡，直接留在奔跑状态、清空积压队列与 10s 冷却、关闭抽卡界面，并发放里程碑保底 +10🍼（弹出「祝福已全部毕业」提示）。\n\n---\n\n🟠 P1 数据安全、软锁与后台保护修复\n\n- 弹窗开着不再底下裸跑：设置/每日/商店/成就/更新弹窗打开期间，键盘在画质/帧率下拉框或文本框上按 Enter/Space、按 P、按手柄 Start 都不会再穿透恢复或开启对局；开局与暂停恢复前会自动通过官方接口关闭所有残留弹窗并同步内部标志。设置面板打开时自动聚焦关闭按钮。\n- Android 切后台不再裸跑：修复 nativeBgSuspended 只写不读的问题——在半透明原生窗口或系统弹窗退到后台（document.hidden 仍为 false）时若正处于开场动画 intro，会在后台把过场播完直接进入对局裸跑。现在后台帧循环严格冻结，回到前台自动恢复。\n- 金牌免死不再误扣多层护盾：tryPassSave 抛飞周围障碍补传 { free: true }，免交作业金牌触发免死清场时不再把身上的护盾层数扣光。\n- 存档导入 / 撤销不再被旧内存回写覆盖：商店、成就、每日导演单在导入与撤销前统一停掉延迟写盘、pagehide/visibilitychange 回写与空闲回调，杜绝 350ms 重载窗口期内旧内存把刚写入的新档覆盖回滚；若导入失败留在当前页会自动恢复保存能力。另补多标签页 storage 同步，防多开标签互相覆盖购买。\n- 浏览器/存储满不再静默吞购买：存档写盘改为写成功才清除脏标记，失败保留脏数据并每 2s 退避重试，之后 flushSave/pagehide 一定能补写落盘；购买时若落盘失败会明确提示「暂存于内存」。\n- ?start= 调试空降局不再吞每日导演单奖励：修复调试局里任务进度照涨、弹出达成提示，但奶瓶钱包 0 入账且任务完成次数被永久消耗的问题；挂机跨午夜自动切换新一天导演单。\n- 桌面启动异常不再永久白窗：本地页面加载失败自动退避重试最多 4 次并自检本地服务状态，仍失败则展示内置中文恢复页（一键「重试加载」或「退出」），二次启动实例也会主动恢复。\n\n---\n\n🟠 同种子挑战（好友 PK）公平性修复\n\n修复多个会导致同一个种子、不同操作/道具的两位玩家赛道障碍布局发生偏移的隐患：\n- 挑战局不再消耗也不应用本地商店携带的开局火箭/护盾/双倍奶瓶消耗品，保证同图起点状态完全一致。\n- 火箭高空奶粉分布与火箭冷却上限改用纯位置哈希；赛道道具类型（火箭/护盾/磁铁）改为纯赛道坐标整数哈希，不再读取可被地面拾取改写的动态冷却，也不消耗主赛道随机数。\n- 豆包老师扔粉笔的车道洗牌、数量与下次间隔拆分到独立的 chalkRngState 随机流——此前飞火箭甩开老师会让老师少扔粉笔、少消耗主随机数，导致火箭落地后后续障碍路线全部错位！\n- 普通非挑战局保持原有随机序列逻辑不变；自动化实测「带开局火箭消耗品 + 中途飞火箭」与「无消耗品纯跑」跑到 1300m，障碍物类型、车道与坐标列表逐字节完全一致。\n\n---\n\n🤖 Android 原生下载与安装稳定性加固\n\n- 后台下完不再被系统拦截安装：Android 10+ 后台启动安装 Activity 会被 BAL 限制静默拦截。现在在后台下载校验完成时进入 ready 并明确提示，回到游戏前台自动拉起安装器（2s 节流防连弹）。\n- 防多实例并发写坏 .part：引入全局文件锁 GLOBAL_PART_FILE_LOCK，handleOnDestroy 主动递增会话代数、断开连接、置取消标志并 shutdownNow() 线程池，彻底杜绝已销毁旧页面线程与新实例同时写同一断点文件。\n- 断点续传自愈与严格边界：遇到 HTTP 416 或 206 响应的 Content-Range 起点与本地偏移不符时，删除损坏 .part 自动从头重下（限 1 次自愈）；服务端超发字节超过预期大小立即中止报错；SHA/尺寸校验失败重下改为独立计数最多清零重下 1 次，杜绝死循环；executor 已关闭后的提交统一捕获拒绝并明确回调错误。\n- 未知来源权限页失败不再假提示：打开系统「安装未知应用」设置页改为返回 boolean 结果（包名 Uri 失败自动降级通用设置页），确实打不开时给出明确错误提示，不再静默吞异常却显示「已跳转设置」。\n- 两份原生 Java 源码保持逐字节一致（SHA-256 校验），并将上述保护写入 mobile-plugin/test-contract.mjs 硬断言，防止后续回退。\n\n---\n\n✅ 验证与测试\n\n- node --check 全部改动 JS/CJS 脚本通过；两份 Java 花括号/圆括号配平校验通过。\n- Node 单元测试 115/115 通过（新增 tests/stability-v182.test.mjs：历史端口扫描与优先级合并、写入脚本只补缺不覆盖、固定端口绑定与端口冲突捕获、存储满恢复后补写、导入覆盖保护等）。\n- Android 原生插件契约测试通过（新增 v1.8.2 九项保护关键串与双 Java SHA-256 一致性硬断言）；官网静态契约测试 7/7 通过。\n- Playwright 浏览器测试全过：导演全量 41 项全部通过（DIRECTOR_SPEC_OK）、触屏手势回归 5/5、网页更新回归 8/8，以及新增 tests/browser/stability-regression.spec.mjs 6 大组稳定性回归全部通过（弹窗键盘/手柄隔离与开局清弹窗、空祝福池不死锁且保底 +10🍼、金牌免死不扣盾、nativeBgSuspended 冻结过场、调试局不推进每日任务、同种子挑战不同道具/火箭下布局逐字节一致）。\n- Windows 桌面打包版真机验证通过：\n  - 跨重启持久：同一用户目录连开两次打包 exe，两次 origin 均为 http://127.0.0.1:37911，重启后商店内存奶瓶精确读到 4321（写入持久化验证通过）；\n  - 老存档找回迁移：预先在旧随机端口 http://127.0.0.1:20727 写入 7654 奶瓶与测试键，启动 v1.8.2 打包 exe 后自动迁移到固定端口 37911，商店内存奶瓶 7654、额外数据完整找回，迁移标记正确落盘；\n  - 官方 tests/desktop-packaged-smoke.mjs 通过（win-unpacked 与 NSIS 静默安装均 ok:true、状态 play、零页面错误、固定 37911 端口）。\n- CI 流水线完成 Windows NSIS 与 Android APK 云端构建、安装冒烟、更新元数据（latest.yml / update.json）校验后，原子发布并设为 Latest。\n\n📥 更新方式\n\n- 网页版：直接打开 https://chhhhhhhhhhhhhhh.github.io/naiwa-run/ 自动加载 v1.8.2（如命中缓存可在设置面板点「检查游戏更新」手动刷新到新版）。\n- Windows 桌面版：下载下方 .exe 安装包直接覆盖安装；内置自动更新也会收到 v1.8.2 提示。升级后首次启动会自动找回旧随机端口存档，之后端口固定不再丢档。\n- Android 版：下载下方 .apk 直接覆盖安装（签名一致，奶瓶、皮肤、成就与纪录全部保留，切勿先卸载旧版）。\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.2 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.3 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：f273139351d517c04a74b6f1d5a76db1d3715bc381068dc5e9c1e635a4d9e717  \nSHA-256（Android）：1d2d754597b11d56eedc2f4cca09e2327a7f4ea9b7f6100e9746d3320213f2e1\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.2",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.2",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 123947382,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 130944,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6645721,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2487,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.8.1",
       "name": "奶娃快跑 v1.8.1 · 手机横滑连变两道修复",
