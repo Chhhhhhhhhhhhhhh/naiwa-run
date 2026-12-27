@@ -8,6 +8,7 @@ export function runBrowserSuites({ repoRoot = process.cwd(), suites } = {}) {
   const list = suites || [
     'tests/browser/director.spec.mjs',
     'tests/browser/update-web.spec.mjs',
+    'tests/browser/touch-gesture.spec.mjs',
   ].filter(rel => fs.existsSync(path.join(root, rel)));
 
   if (!list.length) throw new Error('没有找到任何浏览器测试套件（tests/browser/*.spec.mjs）');

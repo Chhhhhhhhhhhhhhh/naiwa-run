@@ -4111,9 +4111,10 @@ window.addEventListener('keydown', e => {
 });
 const cv = renderer.domElement;
 cv.addEventListener('contextmenu', e => e.preventDefault());
-const touchThreshold = () => Math.max(20, Math.min(34, Math.min(window.innerWidth || 390, window.innerHeight || 844) * 0.055));
+const touchThreshold = () => Math.max(28, Math.min(48, Math.min(window.innerWidth || 390, window.innerHeight || 844) * 0.08));
 function recoverTouchAnchor(t) {
   if (!t) return false;
+  // 找回/交接的已有触点默认锁定（swiped:true）：必须抬手重新落指才执行动作，防止交接瞬间误变道
   activeTouch = { id: t.identifier, ax: t.clientX, ay: t.clientY, time: performance.now() - 320, swiped: true };
   return true;
 }
@@ -4131,16 +4132,21 @@ cv.addEventListener('touchmove', e => {
   if (!activeTouch && !recoverTouchAnchor(e.touches && e.touches[0])) return;
   for (const t of e.changedTouches) {
     if (t.identifier !== activeTouch.id) continue;
+    // 一根手指从按下到抬起最多只触发一次动作：滑出即锁定，绝不重置锚点让后半段/惯性回甩再触发一次
+    if (activeTouch.swiped) continue;
+    if (G.state !== 'play') continue;
     const dx = t.clientX - activeTouch.ax, dy = t.clientY - activeTouch.ay;
     const th = touchThreshold();
     if (Math.abs(dx) < th && Math.abs(dy) < th) continue;
-    if (G.state !== 'play') continue;
-    if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
-    else if (dy < 0) doJump(); else doSlide();
+    if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+      if (Math.abs(dx) < th) continue;
+      moveLane(dx > 0 ? 1 : -1);
+    } else {
+      if (Math.abs(dy) < th) continue;
+      if (dy < 0) doJump(); else doSlide();
+    }
     activeTouch.swiped = true;
-    // 锚点跟随到当前点：不抬手就能连续左右横跳、上跳后立刻下滑急坠
-    activeTouch.ax = t.clientX;
-    activeTouch.ay = t.clientY;
+    break;
   }
 }, { passive: false });
 cv.addEventListener('touchend', e => {

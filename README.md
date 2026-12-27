@@ -6,7 +6,7 @@
 
 一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页！
 
-[![版本](https://img.shields.io/badge/版本-v1.8.0-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.8.1-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
@@ -52,6 +52,8 @@
 ## 🚀 v1.8.0 流畅度与全平台性能大版本
 
 这一代把「跑起来不尖峰、不烫手、不假亮按钮」放在第一位：**赛道随机数消耗顺序、障碍布局、跑速与碰撞结果 100% 保持原样**，同种子挑战与 v1.7.0 完全兼容。内置可复现的独立性能基准脚本 `scripts/benchmark-perf.mjs`（不进默认 `npm test`），从冷启动、Draw Call、纯 JS 逻辑、4×CPU 帧率矩阵、超量资源回收与同种子回放逐项设硬卡点。
+
+> **🔥 v1.8.1 紧急修复（手机横滑连变两道）**：修复手机端「只滑了一下屏幕，角色却连续换了两条跑道」的问题。根因是旧手势在位移达到约 21px 小阈值触发变道后，**立即把锚点重置到当前手指位置**，玩家一次正常 50–80px 横滑的后半段/惯性回甩又跨过新锚点阈值，触发第二次甚至多次变道。v1.8.1 改为**单触点动作锁**：一根手指从按下到抬起最多只执行一次横滑、上跳或下滑，滑出即锁定该触点（不重置锚点），手指完全离开屏幕后的下一次触摸才解锁；阈值调整为短边 **8%（28–48px）** 防手抖，方向按主轴判定，点按跳保持不变；找回/交接中的触点同样锁定至重新落指，杜绝交接误滑。新增 Playwright 触屏手势回归套件 `tests/browser/touch-gesture.spec.mjs`（5 项硬断言）纳入 CI 必过门禁。
 
 ### 1. 四档画质 + 三档帧率（设置面板或暂停页直接调）
 
@@ -122,7 +124,7 @@
 
 ### 6. 触控、Android 原生与桌面体验升级
 
-- **触屏跟手修复**：暂停恢复或祝福三选一关闭后手指未抬起，移动手指即可自动找回主触点锚点（自动标记已滑防止误判跳）；双指/多指触控主指抬起时自动由剩余手指无缝接管；滑动阈值按屏幕短边自适应（`20–34px`）；监听 `(pointer: coarse)` 变化（折叠屏开合、触屏笔记本插拔鼠标自动切换触屏模式与重算内部分辨率）；震动优先走原生 `NaiwaPlatform.vibrate`。新手引导与手柄提示按「上一次输入设备」切换文案；无手柄时手柄轮询降为 1 秒一次省电。
+- **触屏跟手与防误滑（v1.8.1 更新）**：采用**单触点动作锁**（一根手指从按下到抬起只触发一次横滑/跳/滑，绝不重置锚点连发）；暂停恢复或祝福三选一关闭后若旧手指未抬起，找回的锚点处于锁定态、不会突然变道，抬手重按即恢复；双指互不抢控制，主指抬起后剩余手指同样先锁定防交接误滑；滑动阈值按屏幕短边自适应（`28–48px`）；监听 `(pointer: coarse)` 变化（折叠屏开合、触屏笔记本插拔鼠标自动切换触屏模式与重算内部分辨率）；震动优先走原生 `NaiwaPlatform.vibrate`。新手引导与手柄提示按「上一次输入设备」切换文案；无手柄时手柄轮询降为 1 秒一次省电。
 - **Android 硬件返回键**（原生层直接调 JS `__naiwaNativeBack()`，**绝不 `finish()` 杀 WebView**）：
 
 | 当前界面 | 按返回键行为 |
@@ -143,7 +145,7 @@
 
 | 动作 | 电脑键盘 | 手机触屏 |
 | :--- | :--- | :--- |
-| **闪身步（左右换道）** | `←` `→` 或 `A` `D` | 左右滑动（支持**单指不抬手连续滑**） |
+| **闪身步（左右换道）** | `←` `→` 或 `A` `D` | 左右滑动（**一次横滑只变一条道**，换道后再滑一次） |
 | **跳跃 / 空中翻转** | `↑` `空格` `W` | 上滑，或**轻点屏幕一下** |
 | **奶蛋出击（急坠滑铲）** | `↓` `S` | 下滑（空中下滑可急速砸地接滑铲） |
 | **暂停 / 继续** | `P` 或 `Esc` | 右上角 `⏸` 按钮 |
@@ -295,7 +297,7 @@
 ## 📱 手机端极致适配
 
 - **真安全区覆盖**：`viewport-fit=cover` + `env(safe-area-inset-*)` 刘海、灵动岛、底部 Home 横条全面避让；动态视口 `100dvh` 防地址栏伸缩裁切。
-- **手势体验**：单指不抬手连续滑动（锚点跟随手指重置）、双指互不抢控制、暂停/选卡恢复后手指未抬起自动找回锚点、主指抬起剩余手指无缝接管、阈值随屏幕短边自适应、点按即跳、触控目标 ≥42–44px（符合移动端触达规范）、防双击缩放、防下拉刷新、防长按弹窗；自动识别物理粗指针 `(pointer: coarse)` 动态切换横竖镜头。
+- **手势体验**：一次横滑只变一条道（单触点动作锁，滑出即锁定至抬手，杜绝惯性连变两道）、双指互不抢控制、暂停/选卡恢复后不误滑（找回触点保持锁定至重新落指）、阈值随屏幕短边自适应（`28–48px`）、点按即跳、触控目标 ≥42–44px（符合移动端触达规范）、防双击缩放、防下拉刷新、防长按弹窗；自动识别物理粗指针 `(pointer: coarse)` 动态切换横竖镜头。
 - **全尺寸排版**：适配 iPhone SE（320×568）到 Pro Max，支持手机竖屏与横屏；横屏/矮屏下结算与暂停页**免滚动完整显示**；商店 3D 试衣间全屏模式无背景首页文字遮挡，竖屏镜头自动拉远容下完整展台。
 - **性能与稳定性**：默认「自动」档按设备初判（手机 `standard`、软渲染 `lite`）并先调分辨率再调档静默稳帧；四档画质与省电 30 / 标准 60 / 高刷帧率可选，完整说明见上方「[v1.8.0 流畅度与全平台性能大版本](#v180-perf)」。奶瓶实例化合批与全材质预热大幅降低首遇尖峰，Android 硬件返回键与原生前后台挂起/恢复完整接入。
 
@@ -364,9 +366,9 @@ npm install
 npm test                       # 109 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
 node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
-node scripts/run-browser-tests.mjs       # Playwright：导演玩法 41 项 + 网页更新 8 项（含防降级）
-npm run sync:version -- --tag v1.8.0     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.8.0 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
+node scripts/run-browser-tests.mjs       # Playwright：导演 41 项 + 网页更新 8 项 + 触屏手势回归 5 项
+npm run sync:version -- --tag v1.8.1     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.8.1 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）

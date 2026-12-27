@@ -163,7 +163,7 @@
 
   const preloadGame = document.querySelector('link[rel="preload"][href^="game.js"]');
   const game = document.createElement('script');
-  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.8.0';
+  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.8.1';
   game.onload = () => {
     if (!document.documentElement.classList.contains('game-mounted')) {
       showRetry();
