@@ -6,7 +6,7 @@
 
 一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页！
 
-[![版本](https://img.shields.io/badge/版本-v1.8.2-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.8.3-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
@@ -74,6 +74,18 @@
 | **P1 桌面启动失败永久白窗** | 本地静态服务首次 `loadURL` 异常只 `console.error`，窗口永久空白无反馈 | 本地服务监听状态自检 + 最多 4 次退避重试加载 `index.html`；最终失败展示内置中文恢复页（「重试加载」「退出」），`second-instance` 在失败态下主动重新拉起游戏页 |
 
 新增自动化验证：Node 单测扩至 **115 项**（新增 `tests/stability-v182.test.mjs` 覆盖迁移合并、固定端口绑定与 `EADDRINUSE`、存储满恢复补写与导入防覆盖）；新增 Playwright 稳定性回归套件 `tests/browser/stability-regression.spec.mjs`（6 大组硬断言，覆盖弹窗键盘/手柄隔离、空祝福池不死锁、金牌不扣盾、`nativeBgSuspended` 冻结 `intro`、调试局不吞任务奖、同种子挑战火箭+消耗品布局逐字节一致），已注册进 `scripts/run-browser-tests.mjs` 纳入 CI 必过门禁。
+
+### 🩹 v1.8.3 模型素材加载自愈（豆包老师不再变「几何体」）
+
+> 首页/局内看到的「圆球头 + 圆柱身体 + 方块腿」豆包老师、方块几何障碍物并非角色原模型，而是 GLB 加载失败时的程序化备用造型；出现时左下角会同时提示「可以开跑，部分素材使用备用造型」，控制台也会打印 `资源加载失败，已启用备用模型`。
+
+| 问题（修复前） | v1.8.3 修复方案 |
+| :--- | :--- |
+| 启动预取使用 `cache: 'force-cache'`，一旦浏览器缓存落进坏响应（旧 404 / 截断文件 / HTML 错误页），之后每次打开都直接复用坏缓存，豆包老师长期退回几何备用造型 | 预取改用 `cache: 'no-cache'` 走 ETag 条件校验（未变更仍 304 省流量）；预取 / 解析 / 安装任一失败，立即用带 `retry` 时间戳参数 + `cache: 'reload'` 的新地址绕过缓存重试（启动期最多 3 次尝试，含 350ms / 1100ms 退避） |
+| 瞬时网络抖动或超时后直接永久使用备用造型，必须手动刷新；局内障碍物 / 街景 / 灭霸同样退回几何体 | 启动后对仍未恢复的素材继续后台退避重试（3.5s / 9s / 20s / 45s，事件触发节流），并在 `online` 与页面回到前台时立即重试；成功后**无刷新热替换**高清模型并恢复「赛道准备好了」，未恢复期间仍诚实展示备用造型提示 |
+| 障碍物 / 货车 / 灭霸 / 街景晚到后，已预热的对象池仍保留几何备用模型 | 街景恢复时替换 `G.buildings` 中全部备用建筑并保留原可见性；障碍物 / 货车（含 5 种车）/ 灭霸恢复时清空旧备用池并给场上及肘飞中的旧造型打 `kitStale` 标记，回收时直接释放，新生成对象改用 GLB 高清模型；共享缓存材质补齐 `sharedMaterial/sharedMap` 保护 |
+
+新增 Playwright 回归套件 `tests/browser/asset-self-heal.spec.mjs`（4 组硬断言：正常加载 5 个 GLB 均一次成功、真实 HTTP 强缓存坏响应经 `no-cache` 条件校验 + cache-bust 自愈、启动后后台重试热替换豆包老师与奶娃、街景 / 障碍物 / 货车 / 灭霸晚到恢复与对象池刷新），已纳入 `scripts/run-browser-tests.mjs` CI 必过门禁；控制台可执行 `__naiwaArtStatus()` 查看每个 GLB 的安装状态、尝试次数与最近错误。
 
 ### 1. 四档画质 + 三档帧率（设置面板或暂停页直接调）
 
@@ -386,9 +398,9 @@ npm install
 npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
 node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
-node scripts/run-browser-tests.mjs       # Playwright：导演 41 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组
-npm run sync:version -- --tag v1.8.2     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.8.2 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
+node scripts/run-browser-tests.mjs       # Playwright：导演 40 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组 + 模型自愈 4 项
+npm run sync:version -- --tag v1.8.3     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.8.3 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）

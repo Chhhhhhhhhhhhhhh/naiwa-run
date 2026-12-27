@@ -538,6 +538,9 @@ const Models = (() => {
     preparePaintedAsset(source);
     thanosAsset = source.getObjectByName('Thanos');
   }
+  function assetStatus() {
+    return { street: streetKit.size, obstacles: obstacleKit.size, thanos: Boolean(thanosAsset) };
+  }
   function assetInstance(source, castShadow = false) {
     const instance = source.clone(false);
     instance.castShadow = castShadow;
@@ -1281,6 +1284,8 @@ const Models = (() => {
       d.arc(96, 96, 8, 0, Math.PI * 2);
       d.fill();
       alarmFaceMaterial = applyWorldBend(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(dial) }));
+      alarmFaceMaterial.userData.sharedMaterial = true;
+      alarmFaceMaterial.map.userData.sharedMap = true;
 
       const stripes = document.createElement('canvas');
       stripes.width = 256; stripes.height = 64;
@@ -1294,6 +1299,8 @@ const Models = (() => {
         s.fill();
       }
       alarmStripeMaterial = applyWorldBend(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(stripes) }));
+      alarmStripeMaterial.userData.sharedMaterial = true;
+      alarmStripeMaterial.map.userData.sharedMap = true;
     }
 
     const g = new THREE.Group();
@@ -1621,6 +1628,7 @@ const Models = (() => {
         heart.position.set(0.38, 1.55, 0.28);
         heart.scale.set(0.36, 0.36, 1);
         heart.userData.sharedAsset = true;
+        heart.material.userData.sharedMap = true;
         g.add(heart);
         uref(g, 'phoneHeart', heart);
       }
@@ -1660,6 +1668,7 @@ const Models = (() => {
       glow.position.set(0.65, 1.36, 0.54);
       glow.scale.set(0.75, 0.75, 1);
       glow.userData.sharedAsset = true;
+      glow.material.userData.sharedMap = true;
       g.add(lb, glow);
         uref(g, 'gauntletGlow', glow);
     } else if (type === 'emo') {
@@ -2301,7 +2310,10 @@ const Models = (() => {
       ctx.fillText(text, 128, 34, 232);
       const map = new THREE.CanvasTexture(canvas);
       map.anisotropy = 4;
-      signMaterials.set(text, applyWorldBend(new THREE.MeshBasicMaterial({ map, alphaTest: 0.22 })));
+      const signMat = applyWorldBend(new THREE.MeshBasicMaterial({ map, alphaTest: 0.22 }));
+      signMat.userData.sharedMaterial = true;
+      signMat.userData.sharedMap = true;
+      signMaterials.set(text, signMat);
     }
     const sign = mesh(signGeometry, signMaterials.get(text), x, y, z, false);
     sign.scale.set(width, height, 1);
@@ -2330,6 +2342,8 @@ const Models = (() => {
   let bladeFacesGeo = null;
   const bladeFrameMat = applyWorldBend(new THREE.MeshLambertMaterial({ vertexColors: true }));
   const apronMats = { campus: L(0xb8ad98), market: L(0xc3b49b) };
+  bladeFrameMat.userData.sharedMaterial = true;
+  for (const m of Object.values(apronMats)) m.userData.sharedMaterial = true;
   const apronGeos = new Map();
 
   function bladeSign(text, x, y, z, theme) {
@@ -2353,7 +2367,10 @@ const Models = (() => {
       ctx.fillText(text, 128, 58, 214);
       const map = new THREE.CanvasTexture(cv);
       map.anisotropy = 4;
-      bladeMaterials.set(key, applyWorldBend(new THREE.MeshBasicMaterial({ map })));
+      const bladeMat = applyWorldBend(new THREE.MeshBasicMaterial({ map }));
+      bladeMat.userData.sharedMaterial = true;
+      bladeMat.userData.sharedMap = true;
+      bladeMaterials.set(key, bladeMat);
     }
     if (!bladeFrameGeos[theme]) {
       const ironCol = { color: new THREE.Color(0x2d434a) };
@@ -2508,7 +2525,13 @@ const Models = (() => {
         mergeStatic(faceParts, faceMat, { withUV: true })
       );
       outerGeo.dispose(); bezelGeo.dispose(); faceGeo.dispose();
-      clockDialProto.traverse(n => { n.userData.sharedAsset = true; });
+      clockDialProto.traverse(n => {
+        n.userData.sharedAsset = true;
+        if (n.material) {
+          const mats = Array.isArray(n.material) ? n.material : [n.material];
+          for (const m of mats) { if (m && m.userData) { m.userData.sharedMaterial = true; if (m.map) m.userData.sharedMap = true; } }
+        }
+      });
     }
     return clockDialProto.clone(true);
   }
@@ -2556,6 +2579,7 @@ const Models = (() => {
             gl_FragColor = vec4( col, alpha );
           }`,
       });
+      pondShimmerMat.userData.sharedMaterial = true;
     }
     const m = new THREE.Mesh(pondShimmerGeo, pondShimmerMat);
     m.position.y = 0.159;
@@ -2625,6 +2649,7 @@ const Models = (() => {
       const merged = mergeStatic(parts, applyWorldBend(new THREE.MeshLambertMaterial({ vertexColors: true })), { vertexColors: true });
       for (const p of parts) p.geometry.dispose();
       merged.userData.sharedAsset = true;
+      merged.material.userData.sharedMaterial = true;
       alleyProtos[zone] = merged;
     }
     return alleyProtos[zone].clone(false);
@@ -2748,6 +2773,7 @@ const Models = (() => {
       crosswalkProto = mergeStatic(parts, applyWorldBend(new THREE.MeshBasicMaterial({ vertexColors: true })), { vertexColors: true });
       stripeGeo.dispose(); stopGeo.dispose();
       crosswalkProto.userData.sharedAsset = true;
+      crosswalkProto.material.userData.sharedMaterial = true;
     }
     return crosswalkProto.clone(false);
   }
@@ -3093,7 +3119,13 @@ const Models = (() => {
     for (const mat of tempMats) mat.dispose();
     g.add(solidMesh, railGlassMesh);
 
-    g.traverse(n => { n.userData.sharedAsset = true; });
+    g.traverse(n => {
+      n.userData.sharedAsset = true;
+      if (n.material) {
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of mats) if (m && m.userData) m.userData.sharedMaterial = true;
+      }
+    });
     return g;
   }
 
@@ -3203,7 +3235,17 @@ const Models = (() => {
       const plume = new THREE.Mesh(plumeGeo, plumeMat);
       plume.position.y = 1.44;
       fountainFxProto.add(plume);
-      fountainFxProto.traverse(n => { n.userData.sharedAsset = true; });
+      fountainFxProto.traverse(n => {
+        n.userData.sharedAsset = true;
+        if (n.material) {
+          const mats = Array.isArray(n.material) ? n.material : [n.material];
+          for (const m of mats) {
+            if (!m || !m.userData) continue;
+            m.userData.sharedMaterial = true;
+            if (m.map) m.userData.sharedMap = true;
+          }
+        }
+      });
     }
     return fountainFxProto.clone(true);
   }
@@ -4612,7 +4654,7 @@ const Models = (() => {
   return { naiwa, naiwaCosmetics, doubaoFallback, obstacle, bouncePad, truck, oncomingTruck, truckGeometry, markTruckJump, memeBall, coin, milkPowder, power, building, tree,
     flowerBed, bench, busStop, stall, crosswalk, lamp, gantry, fountain, garden, hedge, post, trackTexture, lawnTexture,
     sidewalkTexture, cloud, skyCloudCorridor, skyDome, hills, landmark, alleyFiller, backdropBuilding, parkTree, label, batchScenery,
-    characterShadows, installStreetKit, installObstacleKit, setStreetDetail, installThanos,
+    characterShadows, installStreetKit, installObstacleKit, setStreetDetail, installThanos, assetStatus,
     applyWorldBend, setWorldBend, setWorldTime, setDuskGlow, initStudioEnv, refreshStudioEnv, getStudioEnv, postProcessor, uref,
     coinRenderSpec, powderRenderSpec, mergeGroupMeshesByMaterial,
     applyCharacterShader, shieldDome, speedLines,

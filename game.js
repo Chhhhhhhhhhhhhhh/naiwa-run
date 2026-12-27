@@ -753,7 +753,6 @@ function showLoading(message, progress) {
 }
 
 function loadGameArt() {
-  const loader = new THREE.GLTFLoader();
   const assets = [
     ['assets/naiwa-runner.glb', '奶娃正在热身', gltf => {
       runnerRig = riggedCharacter(gltf, 1.9, runnerRim);
@@ -781,13 +780,22 @@ function loadGameArt() {
       streetKitReady = true;
       for (const entry of G.buildings) {
         if (!entry.fallbackFactory) continue;
+        const oldMesh = entry.mesh;
+        const wasVisible = oldMesh.visible;
         const replacement = entry.fallbackFactory();
-        replacement.position.copy(entry.mesh.position);
-        replacement.rotation.copy(entry.mesh.rotation);
-        replacement.scale.copy(entry.mesh.scale);
+        replacement.position.copy(oldMesh.position);
+        replacement.rotation.copy(oldMesh.rotation);
+        replacement.scale.copy(oldMesh.scale);
+        replacement.visible = wasVisible;
         if (entry.key) replacement.userData.poolKey = entry.key;
         Models.setStreetDetail(replacement, entry.far);
-        disposeObject(entry.mesh);
+        // 抓捕过场会隐藏近景物体：替换时同步 hiddenMeshes 引用，避免旧隐藏状态丢失或残留已释放节点
+        const hidden = G.capture && Array.isArray(G.capture.hiddenMeshes) ? G.capture.hiddenMeshes : null;
+        if (hidden) {
+          const hi = hidden.indexOf(oldMesh);
+          if (hi >= 0) hidden[hi] = replacement;
+        }
+        disposeObject(oldMesh);
         scene.add(replacement);
         entry.mesh = replacement;
         entry.fallbackFactory = null;
@@ -799,81 +807,263 @@ function loadGameArt() {
       updatePosts();
       if (G.state === 'menu') { for (let k = 0; k < 14; k++) ensureWorld(); }
     }],
-    ['assets/obstacle-kit.glb', '正在布置障碍物', gltf => Models.installObstacleKit(gltf.scene)],
-    ['assets/thanos-obstacle.glb', '灭霸准备出场', gltf => Models.installThanos(gltf.scene)],
+    ['assets/obstacle-kit.glb', '正在布置障碍物', gltf => {
+      Models.installObstacleKit(gltf.scene);
+      // 障碍物与货车车身（TruckLong/TruckShort/TruckRamp）都来自 obstacle-kit.glb，一并刷新对象池
+      refreshObstaclePool(['alarm', 'gang', 'bing', 'emo', 'phone', ...Object.keys(TRUCK_TYPES)]);
+    }],
+    ['assets/thanos-obstacle.glb', '灭霸准备出场', gltf => {
+      Models.installThanos(gltf.scene);
+      refreshObstaclePool(['thanos']);
+    }],
   ];
-  const stages = assets.map(([, label]) => ({ label, progress: 0, done: false }));
-  let pending = stages.length, failures = 0;
+  // 模型加载自愈：预取/解析失败先用绕过缓存的地址重试（专治坏缓存与瞬时网络抖动），
+  // 启动后仍未恢复的素材继续后台退避重试，成功后直接热替换备用造型，无需玩家刷新页面。
+  const GLB_BOOT_BUDGET_MS = 20000;
+  const GLB_ATTEMPT_TIMEOUT_MS = 15000;
+  const GLB_RETRY_BOOT_DELAYS = [350, 1100];
+  const GLB_RETRY_BG_DELAYS = [3500, 9000, 20000, 45000];
+  const stages = assets.map(([url, label, install]) => ({
+    url, label, install,
+    progress: 0, bootDone: false, installed: false, failed: false, failureCounted: false,
+    attempts: 0, bootRetry: 0, bgRetry: 0, inFlight: false, lastAttemptAt: 0, lastError: null,
+    bootTimer: 0, bgTimer: 0, deadlineTimer: 0,
+    bootDeadline: performance.now() + GLB_BOOT_BUDGET_MS,
+  }));
+  let pending = stages.length, failures = 0, bootReadyFired = false;
+  window.__naiwaArtStatus = () => stages.map(stage => ({
+    url: stage.url,
+    installed: stage.installed,
+    failed: stage.failed,
+    attempts: stage.attempts,
+    error: stage.lastError ? String(stage.lastError.message || stage.lastError) : null,
+  }));
   const updateProgress = () => {
-    const next = stages.find(stage => !stage.done);
+    const next = stages.find(stage => !stage.bootDone);
     const progress = stages.reduce((sum, stage) => sum + stage.progress, 0) / stages.length;
     showLoading(next?.label ?? '正在预热赛道', Math.round(progress * 45));
   };
   updateProgress();
 
-  assets.forEach(([url, , install], index) => {
-    const stage = stages[index];
-    const complete = (gltf, error) => {
-      if (stage.done) return;
-      clearTimeout(timeout);
-      if (gltf) {
-        try { install(gltf); }
-        catch (installError) { error = installError; }
-      }
-      if (error) {
-        failures++;
-        console.warn('资源加载失败，已启用备用模型', url, error);
-      }
-      stage.done = true;
-      stage.progress = 1;
-      pending--;
-      needsRender = true;
-      updateProgress();
-      if (pending === 0) prewarmPools(frac => showLoading('正在预热赛道与光影', 45 + Math.round(frac * 54)), () => {
-        requestAnimationFrame(() => {
-          bootReady = true;
-          showLoading(failures ? '可以开跑，部分素材使用备用造型' : '赛道准备好了', 100);
-          if (window.NaiwaBootUI) {
-            window.NaiwaBootUI.setReady({ partial: failures > 0 });
-          } else {
-            bootBackdrop.classList.add('done');
-            loadingPanel.classList.toggle('ready', failures === 0);
-            startButton.disabled = false;
-            startButton.removeAttribute('aria-busy');
-            startLabel.textContent = '开跑';
-            window.dispatchEvent(new CustomEvent('naiwa-boot-ready'));
-          }
-          needsRender = true;
-          if (startRequested) startGame();
-        });
-      });
-    };
-    const timeout = setTimeout(() => complete(null, new Error('加载超时')), 20000);
-    let fallbackStarted = false;
-    const fallbackLoad = () => {
-      if (fallbackStarted || stage.done) return;
-      fallbackStarted = true;
-      loader.load(url, gltf => complete(gltf), event => {
-        if (stage.done || !event.lengthComputable || event.total <= 0) return;
-        stage.progress = Math.max(stage.progress, Math.min(0.94, event.loaded / event.total));
-        updateProgress();
-      }, error => complete(null, error));
-    };
-    // 优先消费 boot.js 在 t=0 发起的并行预取 ArrayBuffer，直接 parse 解析（不再串行重复下载）
-    const preFetchPromise = (window.__naiwaGlbFetch && window.__naiwaGlbFetch[url]) || null;
-    if (preFetchPromise && typeof preFetchPromise.then === 'function') {
-      preFetchPromise.then(buf => {
-        if (stage.done) return;
-        if (!buf || buf.byteLength < 20) { fallbackLoad(); return; }
-        stage.progress = 0.55; updateProgress();
-        try {
-          new THREE.GLTFLoader().parse(buf, 'assets/', gltf => complete(gltf), () => fallbackLoad());
-        } catch (err) { fallbackLoad(); }
-      }).catch(() => fallbackLoad());
+  const syncPartialUI = () => {
+    if (!bootReadyFired) return;
+    const partial = failures > 0;
+    if (window.NaiwaBootUI && typeof window.NaiwaBootUI.setPartial === 'function') {
+      window.NaiwaBootUI.setPartial(partial);
     } else {
-      fallbackLoad();
+      loadingPanel.classList.toggle('ready', !partial);
+      if (loadingStage) loadingStage.textContent = partial ? '可以开跑，部分素材使用备用造型' : '赛道准备好了';
     }
+  };
+
+  const markFailed = (stage, error) => {
+    stage.failed = true;
+    stage.lastError = error;
+    if (!stage.failureCounted) {
+      stage.failureCounted = true;
+      failures++;
+      console.warn('资源加载失败，已启用备用模型', stage.url, error);
+    }
+    needsRender = true;
+  };
+
+  const markInstalled = (stage, gltf) => {
+    stage.install(gltf);
+    stage.installed = true;
+    stage.failed = false;
+    if (stage.failureCounted) {
+      stage.failureCounted = false;
+      failures = Math.max(0, failures - 1);
+      console.info('模型素材已恢复并替换备用造型', stage.url);
+      syncPartialUI();
+      if (bootReadyFired && failures === 0) toastNotice('高清模型素材已自动恢复', 2200);
+    }
+    needsRender = true;
+  };
+
+  const finishBootStage = stage => {
+    if (stage.bootDone) return;
+    stage.bootDone = true;
+    clearTimeout(stage.bootTimer);
+    clearTimeout(stage.deadlineTimer);
+    stage.progress = 1;
+    pending--;
+    updateProgress();
+    if (pending === 0) finishBoot();
+  };
+
+  const withTimeout = (promise, ms, message) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message || '加载超时')), Math.max(1, ms));
+    Promise.resolve(promise).then(
+      value => { clearTimeout(timer); resolve(value); },
+      err => { clearTimeout(timer); reject(err); }
+    );
   });
+
+  const fetchBuffer = (stage, bust, timeoutMs) => {
+    const sep = stage.url.includes('?') ? '&' : '?';
+    const url = bust ? `${stage.url}${sep}retry=${stage.attempts}&t=${Date.now()}` : stage.url;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const request = fetch(url, {
+      credentials: 'same-origin',
+      cache: bust ? 'reload' : 'no-cache',
+      signal: ctrl ? ctrl.signal : undefined,
+    }).then(res => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.arrayBuffer();
+    }).then(buf => {
+      if (!buf || buf.byteLength < 20) throw new Error('资源为空');
+      return buf;
+    });
+    return withTimeout(request, timeoutMs, '加载超时').catch(err => {
+      if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+      throw err;
+    });
+  };
+
+  const prefetchOrFetch = (stage, timeoutMs) => {
+    const pre = window.__naiwaGlbFetch && window.__naiwaGlbFetch[stage.url];
+    if (!pre || typeof pre.then !== 'function') return fetchBuffer(stage, true, timeoutMs);
+    return withTimeout(pre, timeoutMs, '预取超时').then(buf => {
+      if (!buf || buf.byteLength < 20) throw new Error('预取为空');
+      return buf;
+    });
+  };
+
+  const parseBuffer = buf => new Promise((resolve, reject) => {
+    try {
+      new THREE.GLTFLoader().parse(buf, 'assets/', resolve, reject);
+    } catch (err) { reject(err); }
+  });
+
+  function scheduleBackgroundRetry(stage) {
+    if (stage.installed || stage.bgTimer || !stage.bootDone) return;
+    const delay = GLB_RETRY_BG_DELAYS[stage.bgRetry];
+    if (delay == null) return;
+    stage.bgRetry++;
+    stage.bgTimer = setTimeout(() => {
+      stage.bgTimer = 0;
+      if (stage.installed) return;
+      if (stage.inFlight) {
+        stage.bgRetry = Math.max(0, stage.bgRetry - 1);
+        scheduleBackgroundRetry(stage);
+        return;
+      }
+      handleAttempt(stage, 'bg');
+    }, delay);
+  }
+
+  function onAttemptFailed(stage, error, phase) {
+    if (stage.installed) return;
+    stage.inFlight = false;
+    stage.lastError = error;
+    if (phase === 'boot' && !stage.bootDone) {
+      const delay = GLB_RETRY_BOOT_DELAYS[stage.bootRetry];
+      if (delay != null && stage.bootDeadline - performance.now() > delay + 500) {
+        stage.bootRetry++;
+        clearTimeout(stage.bootTimer);
+        stage.bootTimer = setTimeout(() => {
+          if (stage.installed || stage.bootDone) return;
+          handleAttempt(stage, 'boot');
+        }, delay);
+        return;
+      }
+      markFailed(stage, error);
+      finishBootStage(stage);
+      return;
+    }
+    markFailed(stage, error);
+    if (stage.bootDone && bootReadyFired) scheduleBackgroundRetry(stage);
+  }
+
+  function handleAttempt(stage, phase) {
+    if (stage.installed || stage.inFlight) return;
+    if (phase === 'boot' && stage.bootDone) return;
+    stage.inFlight = true;
+    stage.attempts++;
+    stage.lastAttemptAt = performance.now();
+    const attemptNo = stage.attempts;
+    if (phase === 'boot') {
+      stage.progress = Math.max(stage.progress, attemptNo === 1 ? 0.3 : 0.55);
+      updateProgress();
+    }
+    const timeoutMs = phase === 'boot'
+      ? Math.max(600, Math.min(GLB_ATTEMPT_TIMEOUT_MS, stage.bootDeadline - performance.now()))
+      : GLB_ATTEMPT_TIMEOUT_MS;
+    const bufPromise = attemptNo === 1
+      ? prefetchOrFetch(stage, timeoutMs)
+      : fetchBuffer(stage, true, timeoutMs);
+    bufPromise
+      .then(buf => {
+        if (phase === 'boot' && !stage.bootDone) {
+          stage.progress = Math.max(stage.progress, 0.75);
+          updateProgress();
+        }
+        return withTimeout(parseBuffer(buf), GLB_ATTEMPT_TIMEOUT_MS, '解析超时');
+      })
+      .then(gltf => {
+        stage.inFlight = false;
+        if (stage.installed) return;
+        try {
+          markInstalled(stage, gltf);
+        } catch (err) {
+          onAttemptFailed(stage, err, phase);
+          return;
+        }
+        finishBootStage(stage);
+      })
+      .catch(err => onAttemptFailed(stage, err, phase));
+  }
+
+  function finishBoot() {
+    prewarmPools(frac => showLoading('正在预热赛道与光影', 45 + Math.round(frac * 54)), () => {
+      requestAnimationFrame(() => {
+        bootReady = true;
+        showLoading(failures ? '可以开跑，部分素材使用备用造型' : '赛道准备好了', 100);
+        if (window.NaiwaBootUI) {
+          window.NaiwaBootUI.setReady({ partial: failures > 0 });
+        } else {
+          bootBackdrop.classList.add('done');
+          loadingPanel.classList.toggle('ready', failures === 0);
+          startButton.disabled = false;
+          startButton.removeAttribute('aria-busy');
+          startLabel.textContent = '开跑';
+          window.dispatchEvent(new CustomEvent('naiwa-boot-ready'));
+        }
+        bootReadyFired = true;
+        needsRender = true;
+        if (startRequested) startGame();
+        for (const stage of stages) {
+          if (stage.failed && !stage.installed) scheduleBackgroundRetry(stage);
+        }
+      });
+    });
+  }
+
+  const retryFailedNow = () => {
+    if (!bootReadyFired) return;
+    const now = performance.now();
+    for (const stage of stages) {
+      if (!stage.bootDone || stage.installed || stage.inFlight || !stage.failed) continue;
+      // 事件触发同样节流；退避次数用尽后至少间隔 30 秒再试，避免切前后台/网络抖动时反复发请求
+      const minGap = stage.bgRetry >= GLB_RETRY_BG_DELAYS.length ? 30000 : 3000;
+      if (now - (stage.lastAttemptAt || 0) < minGap) continue;
+      if (stage.bgTimer) { clearTimeout(stage.bgTimer); stage.bgTimer = 0; }
+      handleAttempt(stage, 'bg');
+    }
+  };
+  window.addEventListener('online', retryFailedNow);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) retryFailedNow(); });
+
+  for (const stage of stages) {
+    stage.deadlineTimer = setTimeout(() => {
+      if (stage.installed || stage.bootDone) return;
+      clearTimeout(stage.bootTimer);
+      markFailed(stage, stage.lastError || new Error('加载超时'));
+      finishBootStage(stage);
+    }, GLB_BOOT_BUDGET_MS);
+    handleAttempt(stage, 'boot');
+  }
 }
 
 function animateChaser(action, dt, speed = 1) {
@@ -1098,12 +1288,35 @@ function release(o) {
   if (!o || !o.mesh) return;
   scene.remove(o.mesh);
   o.mesh.visible = false;
+  // 模型素材晚到后，仍在场上的旧备用造型不再回收到池里，避免后续继续复用几何体造型
+  if (o.mesh.userData && o.mesh.userData.kitStale) {
+    disposeObject(o.mesh);
+    return;
+  }
   const key = o.kind + ':' + o.type;
   // 池设安全上限：防止多轮长跑/超量道具后池无限膨胀；超出部分安全释放（共享几何/材质已由 disposeObject 保护）
   const cap = poolCapForKind(o.kind, o.type);
   const list = pool[key] || (pool[key] = []);
   if (list.length < cap) list.push(o.mesh);
   else disposeObject(o.mesh);
+}
+// 障碍物/灭霸 GLB 在启动后才重试成功时，清掉此前用备用造型预热的对象池；
+// 场上正在使用的旧造型打上 kitStale 标记，回收时直接释放，新生成的障碍物改用高清 GLB 模型。
+function refreshObstaclePool(types) {
+  const typeSet = new Set(types);
+  for (const type of typeSet) {
+    const key = 'obs:' + type;
+    const list = pool[key];
+    if (!list || !list.length) continue;
+    for (const mesh of list) disposeObject(mesh);
+    // 原地清空：若正处于启动预热阶段，schedule() 捕获的同一数组引用仍有效，后续任务会直接生成新 GLB 造型
+    list.length = 0;
+  }
+  const markStale = o => {
+    if (o && o.kind === 'obs' && typeSet.has(o.type) && o.mesh && o.mesh.userData) o.mesh.userData.kitStale = true;
+  };
+  if (Array.isArray(G.objects)) for (const o of G.objects) markStale(o);
+  if (Array.isArray(G.flyingObstacles)) for (const flight of G.flyingObstacles) markStale(flight && flight.obstacle);
 }
 
 // 奶瓶 / 空中奶粉：逻辑仍读写轻量 Group 代理（position/rotation/visible 100% 不变），渲染合并为共享 InstancedMesh。
@@ -4952,7 +5165,7 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.2',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.3',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
   flushSave: flushAllSaves,
 };
@@ -4970,6 +5183,24 @@ const NAIWA_TEST_ENV = (() => {
 if (NAIWA_TEST_ENV) {
   window.__NAIWA_TEST__ = {
     isBootReady: () => bootReady,
+    getArtStatus() {
+      return {
+        runnerRig: Boolean(runnerRig),
+        chaserRig: Boolean(chaserRig),
+        chaserBackupVisible: Boolean(chaserBackup.visible),
+        streetKitReady,
+        models: typeof Models.assetStatus === 'function' ? Models.assetStatus() : null,
+        assets: typeof window.__naiwaArtStatus === 'function' ? window.__naiwaArtStatus() : [],
+        obstaclePool: {
+          alarm: (pool['obs:alarm'] || []).length,
+          thanos: (pool['obs:thanos'] || []).length,
+          truck: (pool['obs:truck'] || []).length,
+          oncoming: (pool['obs:oncoming'] || []).length,
+        },
+        loadingStage: loadingStage ? loadingStage.textContent : '',
+        partialVisible: Boolean(loadingPanel && !loadingPanel.classList.contains('ready')),
+      };
+    },
     setQualityPreset(p) { applyQualityPreset(p); },
     setFpsCap(mode) {
       targetFpsMode = (mode === '30' || mode === 'refresh') ? mode : '60';

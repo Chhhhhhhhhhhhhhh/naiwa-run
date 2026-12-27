@@ -19,19 +19,29 @@
   for (const url of GLB_URLS) {
     const t0 = performance.now();
     glbFetchMeta[url] = { startMs: t0, endMs: 0, ok: false };
-    glbFetchMap[url] = fetch(url, { credentials: 'same-origin', cache: 'force-cache' })
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const abortTimer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 15000) : 0;
+    // 用 no-cache 走 ETag 条件校验：既保留 304 省流量，又避免坏缓存/旧 404 被 force-cache 永久复用
+    glbFetchMap[url] = fetch(url, {
+      credentials: 'same-origin',
+      cache: 'no-cache',
+      signal: ctrl ? ctrl.signal : undefined,
+    })
       .then(r => {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer();
       })
       .then(buf => {
+        if (abortTimer) clearTimeout(abortTimer);
         glbFetchMeta[url].endMs = performance.now();
         glbFetchMeta[url].ok = true;
         return buf;
       })
-      .catch(() => {
+      .catch(err => {
+        if (abortTimer) clearTimeout(abortTimer);
         glbFetchMeta[url].endMs = performance.now();
-        delete glbFetchMap[url]; // 失败项允许 game.js 走 GLTFLoader.load 兜底重试
+        glbFetchMeta[url].error = String((err && err.message) || err);
+        delete glbFetchMap[url]; // 失败项交由 game.js 自动绕过缓存重试
         return null;
       });
   }
@@ -152,6 +162,11 @@
 
       try { window.dispatchEvent(new CustomEvent('naiwa-boot-ready', { detail: { version: window.NAIWA_VERSION || '' } })); } catch (e) {}
     },
+    setPartial(partial) {
+      if (!ready || retrying) return;
+      if (loadingPanel) loadingPanel.classList.toggle('ready', !partial);
+      if (loadingStage) loadingStage.textContent = partial ? '可以开跑，部分素材使用备用造型' : '赛道准备好了';
+    },
     showRetry,
     isReady: () => ready,
   };
@@ -163,7 +178,7 @@
 
   const preloadGame = document.querySelector('link[rel="preload"][href^="game.js"]');
   const game = document.createElement('script');
-  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.8.2';
+  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.8.3';
   game.onload = () => {
     if (!document.documentElement.classList.contains('game-mounted')) {
       showRetry();
