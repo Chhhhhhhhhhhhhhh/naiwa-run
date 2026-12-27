@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-27T11:30:28.088Z",
+  "updatedAt": "2026-12-27T13:09:16.304Z",
   "releases": [
+    {
+      "tag": "v1.8.3",
+      "name": "奶娃快跑 v1.8.3 · 豆包老师不再变「几何体」：模型素材加载自愈",
+      "publishedAt": "2026-12-27T13:09:13Z",
+      "body": "🍼 奶娃快跑 v1.8.3 · 豆包老师不再变「几何体」：模型素材加载自愈\n\n这是一次模型加载可靠性修复：首页和局内看到的「圆球头 + 圆柱身体 + 方块腿」豆包老师、方块几何障碍物，其实不是角色原模型，而是 GLB 加载失败时启用的程序化备用造型。本版让失败的素材自动绕过坏缓存重试、启动后继续后台自愈并无刷新热替换为高清模型，不再需要玩家手动刷新。\n\n> 💡 在线试玩（网页版已同步更新）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n> 🏠 官方网站：https://waitaoxiao985.github.io/naiwa-run-official/\n\n---\n\n🧐 为什么豆包老师会变成「几何体」？\n\n- 游戏里的豆包老师真实模型是 assets/doubao-teacher.glb（带完整五官、头发、西装、红围巾和 5 段骨骼动画）；models.js 里的 Models.doubaoFallback() 用圆柱身体 + 圆球头 + 方块腿拼了一个备用豆包老师，奶娃、街景建筑、障碍物、灭霸也都有各自的备用造型。\n- 当某个 GLB 下载失败、解析失败或 20 秒超时时，游戏会诚实降级：首页出现备用豆包老师，左下角显示「可以开跑，部分素材使用备用造型」，控制台打印 资源加载失败，已启用备用模型 assets/doubao-teacher.glb。\n- 旧版 boot.js 预取用了 cache: 'force-cache'，一旦浏览器缓存落进坏响应（旧 404、截断文件或部署间隙的 HTML 错误页），之后每次打开都会直接复用坏缓存；而失败后又只有一次普通重试，于是豆包老师会「老是」变回几何体，局内障碍物 / 街景 / 灭霸也会一起退回几何造型。\n\n---\n\n🩹 v1.8.3 修复内容\n\n1. 坏缓存不再「永久生效」\n- 启动预取从 cache: 'force-cache' 改为 cache: 'no-cache'，走 ETag 条件校验：文件没变仍返回 304 省流量，缓存里是坏响应则会立刻重新拿到正确 GLB。\n- 预取 / 解析 / 安装任一步失败，立即改用带 retry 时间戳参数 + cache: 'reload' 的新地址绕过浏览器缓存重试（启动期最多 3 次尝试，含 350ms / 1100ms 退避），坏缓存场景在启动阶段就能恢复高清豆包老师。\n\n2. 瞬时失败不再「一坏到底」\n- 启动时仍未恢复的素材，会在进入首页后继续后台退避重试（3.5s / 9s / 20s / 45s），并在网络恢复（online）与页面回到前台时立即重试。\n- 重试成功后无刷新热替换：豆包老师、奶娃直接换上高清 GLB 模型与骨骼动画，提示恢复为「赛道准备好了」，并弹出「高清模型素材已自动恢复」；失败期间仍如实展示备用造型与提示。\n\n3. 街景 / 障碍物 / 灭霸晚到也能恢复\n- 街景 GLB 恢复时替换 G.buildings 中全部备用建筑。\n- 障碍物 / 货车（obstacle-kit.glb 同时提供 TruckLong/TruckShort/TruckRamp 车身）/ 灭霸 GLB 恢复时清空此前用备用造型预热的对象池，并给场上及肘飞中的旧造型打 kitStale 标记，回收时直接释放；新生成的障碍物、货车与灭霸立即改用高清 GLB 模型。街景替换同时保留原条目的可见性（含抓捕过场隐藏状态）。\n- 补齐一批跨克隆共享的缓存材质/贴图 sharedMaterial/sharedMap 保护（闹钟表盘、手机爱心、灭霸手套光效、街景招牌/天桥/窄巷/喷泉等），避免热替换 disposeObject 时误释放仍在使用的共享 GPU 资源。\n\n4. 可诊断性\n- 浏览器控制台新增 __naiwaArtStatus()，可查看 5 个 GLB 的安装状态、尝试次数与最近错误；window.__naiwaGlbFetchMeta 保留预取耗时与失败原因。\n\n---\n\n✅ 验证与测试\n\n- node --check 全部改动 JS / 新增测试脚本通过；node scripts/sync-version.mjs --tag v1.8.3 --check 版本与 ?v= 引用校验通过。\n- Node 单测 115/115 通过，Android 原生插件契约测试通过，官网静态测试通过。\n- 新增 Playwright 回归套件 tests/browser/asset-self-heal.spec.mjs（4 组硬断言全部通过），并已加入 scripts/run-browser-tests.mjs CI 必过门禁：\n  1. 正常加载：5 个 GLB 均一次成功，豆包老师 / 奶娃 / 街景 / 障碍物全部使用高清 GLB，无备用告警；\n  2. 真实 HTTP 坏缓存自愈：本地服务用 Cache-Control: public, max-age=3600 + ETag: \"bad-html\" 强缓存一份 HTML 垃圾响应 → 首次解析失败后自动带 retry 参数绕过缓存重试成功；再次刷新走 no-cache 条件校验（If-None-Match）把原始缓存条目纠正为正确 GLB，一次成功；\n  3. 启动后自愈：启动期持续断网时先显示备用豆包老师与奶娃和诚实提示，恢复网络后后台重试成功、无刷新热替换为高清模型（备用躯干隐藏、骨骼动画恢复）；\n  4. 街景 / 障碍物 / 货车 / 灭霸晚到自愈：后台恢复后清空旧备用障碍物/货车池，替换备用街景建筑并保留可见性，新生成障碍物与货车改用高清模型，肘飞中的旧障碍也被标记回收。\n- 原有 Playwright 套件（导演全量、网页更新、触屏手势、稳定性回归）全部通过，玩法数值与同种子赛道逻辑未改动。\n\n📥 更新方式\n\n- 网页版：打开 https://chhhhhhhhhhhhhhh.github.io/naiwa-run/ 后刷新一次即可加载 v1.8.3；若首页仍是旧样式，可在设置面板点「检查游戏更新」或 Ctrl+F5 强制刷新。\n- Windows 桌面版 / Android 版：下载下方安装包直接覆盖安装（签名一致，存档与成就全部保留，无需卸载旧版），内置自动更新也会收到 v1.8.3 提示。\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.2 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.3 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：ee3fa76a05b7f7fd93178dfa2b0814efadcc4c67aea7a8a8b72f2c255c6f0f9d  \nSHA-256（Android）：766b03b0efe34dc55e3fd305a863dfda6ad6475a4fdb47330f6f71d692c1d53d\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.3",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.3",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 123951553,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 131034,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6648881,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2701,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.3/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.8.2",
       "name": "奶娃快跑 v1.8.2 · 恶性Bug集中修复（桌面存档/卡死软锁/安卓安装）",
