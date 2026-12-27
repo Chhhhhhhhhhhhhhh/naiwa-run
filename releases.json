@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-27T07:17:34.756Z",
+  "updatedAt": "2026-12-27T08:56:02.506Z",
   "releases": [
+    {
+      "tag": "v1.8.1",
+      "name": "奶娃快跑 v1.8.1 · 手机横滑连变两道修复",
+      "publishedAt": "2026-12-27T08:55:59Z",
+      "body": "🍼 《奶娃快跑》v1.8.1 · 手机横滑连变两道热修复\n\n🌐 在线试玩（无需安装）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n\n🔥 紧急修复：手机滑一下屏幕却换两条跑道\n\n- 根因：旧手势识别阈值过小（约 21px，手机上仅约 2mm），且一旦触发变道立刻把锚点重置到当前手指坐标。玩家一次正常 50–80px 的横滑，前半段刚滑过 21px 触发一次变道，后半段手指继续移动/惯性回甩又越过新锚点阈值，导致同一指一次滑动连变两道甚至多道。\n- 修复（行业标准单触点动作锁）：\n  1. 一根手指从按下到抬起最多只执行一次动作（横滑一道 / 上跳 / 下滑）：滑出阈值即锁定该触点（swiped = true），此后这根手指再怎么移动都不再触发动作，直到手指完全抬起；全程绝不重置锚点。\n  2. 阈值提到合理手感：短边屏幕的 8%（范围 28–48px），既防手抖误触，又保持横滑跟手。\n  3. 方向主轴判定：一次只朝主方向执行一步，斜向滑动不串动作。\n  4. 点按跳不变：未滑动且短促抬手（<260ms）依然单次起跳，滑过的手指抬起时绝不再补跳。\n  5. 交接与弹窗恢复防误触：暂停恢复、三选一关闭找回的触点，以及多指交接时剩余手指均保持锁定至重新落指，不会在交接瞬间突然变道。\n- 新增 CI 回归门禁：新增 tests/browser/touch-gesture.spec.mjs 并纳入 scripts/run-browser-tests.mjs（手机 390×844 hasTouch 模拟环境，5 项硬断言：长横滑只变一道且不补跳、回滑一道、微抖动不误触+点按跳一次、长上滑只跳一次不连二段跳、悬空恢复锁定后重按恢复），云端发版前强制运行通过。\n\n✅ 验证\n\n- node --check 与版本同步检查（v1.8.1 / versionCode=1008001）、109 项 Node 单测、Android 契约测试、官网冒烟全部通过。\n- 新增触屏手势 Playwright 回归测试 5/5 通过；网页更新 8 项回归保持通过。\n- 云端 Windows NSIS 安装包 + 实机冒烟、Android 签名 APK + 模拟器冒烟全部通过后，由流水线原子发布到本 Release（下方安装包列表由 CI 自动生成）。\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.2 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.3 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：c30236e1faa9c8ec9acbdff779a054c62b88ea19d7ddd74de7e08a6c21e2a96f  \nSHA-256（Android）：974060c5fa85a0bd1ca9424837a8fb389c4803e697adb6668d9dde82f8b76d5d\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.1",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.1",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 123936242,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 130895,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6641749,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2056,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.8.0",
       "name": "奶娃快跑 v1.8.0 · 流畅度与全平台性能大版本",
