@@ -1,36 +1,36 @@
 {
   "schema": 1,
-  "version": "1.8.1",
-  "versionCode": 1008001,
-  "tag": "v1.8.1",
-  "publishedAt": "2026-12-27T08:55:41.527Z",
+  "version": "1.8.2",
+  "versionCode": 1008002,
+  "tag": "v1.8.2",
+  "publishedAt": "2026-12-27T11:30:12.442Z",
   "minSupportedVersion": "1.0.0",
   "notes": [
-    "🍼 《奶娃快跑》v1.8.1 · 手机横滑连变两道热修复",
-    "🌐 在线试玩（无需安装）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/",
-    "根因：旧手势识别阈值过小（约 21px，手机上仅约 2mm），且一旦触发变道立刻把锚点重置到当前手指坐标。玩家一次正常 50–80px 的横滑，前半段刚滑过 21px 触发一次变道，后半段手指继续移动/惯性回甩又越过新锚点阈值，导致同一指一",
-    "修复（行业标准单触点动作锁）：",
-    "一根手指从按下到抬起最多只执行一次动作（横滑一道 / 上跳 / 下滑）：滑出阈值即锁定该触点（swiped = true），此后这根手指再怎么移动都不再触发动作，直到手指完全抬起；全程绝不重置锚点。",
-    "阈值提到合理手感：短边屏幕的 8%（范围 28–48px），既防手抖误触，又保持横滑跟手。",
-    "方向主轴判定：一次只朝主方向执行一步，斜向滑动不串动作。",
-    "点按跳不变：未滑动且短促抬手（<260ms）依然单次起跳，滑过的手指抬起时绝不再补跳。"
+    "这是一次稳定性与数据安全大修版本：集中修掉全平台排查出的 2 个 P0 恶性 Bug 与 一批 P1 数据丢失、软锁、后台裸跑、公平性偏移和安装失败问题。不改动关卡难度与核心玩法手感，老存档与覆盖安装均兼容。",
+    "> 💡 在线试玩（网页版已同步更新）：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/",
+    "> 🏠 官方网站：https://waitaoxiao985.github.io/naiwa-run-official/",
+    "根因：桌面版内置本地 HTTP 服务过去每次启动都绑定随机空闲端口，而浏览器内核的 localStorage 按 127.0.0.1:端口 隔离存档。重启端口一变，上一次存档就读不到了（显卡兼容模式重启也会触发）。",
+    "修复：",
+    "固定端口持久化：首次选定端口（默认 37911，被占则顺延选一次）写入 userData/naiwa-server-port.json，之后每次启动永远复用同一端口，origin 终身恒定，重启、兼容模式重启都不再丢档。",
+    "老玩家旧存档自动找回：自动扫描本机 LevelDB 历史 127.0.0.1 端口，用同一主窗口临时切到旧端口读出奶瓶商店、成就、纪录与导演数据，回到当前 origin 只补缺合并、绝不覆盖新数据，并用迁移标记防止重复执行。升级到 v1.8",
+    "根因：12 个祝福升满（24 级）+ 3 个组合进化共 27 次有效抽卡后，超长局或里程碑叠加的第 28 次抽卡会开出 0 张选项，但游戏照样进入 draft 抽卡状态——而 draft 状态屏蔽 Esc、手柄和 Android 返回键、也"
   ],
-  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.1",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.2",
   "web": {
-    "version": "1.8.1",
+    "version": "1.8.2",
     "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
   },
   "windows": {
     "fileName": "NaiwaRun-Setup.exe",
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/NaiwaRun-Setup.exe",
-    "sha256": "c30236e1faa9c8ec9acbdff779a054c62b88ea19d7ddd74de7e08a6c21e2a96f",
-    "size": 123936242
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun-Setup.exe",
+    "sha256": "f273139351d517c04a74b6f1d5a76db1d3715bc381068dc5e9c1e635a4d9e717",
+    "size": 123947382
   },
   "android": {
     "fileName": "NaiwaRun.apk",
-    "versionCode": 1008001,
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.1/NaiwaRun.apk",
-    "sha256": "974060c5fa85a0bd1ca9424837a8fb389c4803e697adb6668d9dde82f8b76d5d",
-    "size": 6641749
+    "versionCode": 1008002,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.8.2/NaiwaRun.apk",
+    "sha256": "1d2d754597b11d56eedc2f4cca09e2327a7f4ea9b7f6100e9746d3320213f2e1",
+    "size": 6645721
   }
 }
