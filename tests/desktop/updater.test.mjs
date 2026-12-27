@@ -611,6 +611,9 @@ function makeMainVmApp({ lockGranted = true, env = {}, fakeTimers = false, execu
     if (id === './updater-core.cjs') {
       return require('../../desktop/updater-core.cjs');
     }
+    if (id === './storage-migration.cjs') {
+      return require('../../desktop/storage-migration.cjs');
+    }
     if (id === 'electron-updater') {
       return { autoUpdater: ipcAutoUpdater };
     }
@@ -712,7 +715,8 @@ test('main.cjs enforces single-instance lock, builds hardened BrowserWindow, and
   assert.equal(o.webPreferences.webSecurity, true);
   assert.equal(o.webPreferences.allowRunningInsecureContent, false);
   assert.equal(path.basename(o.webPreferences.preload), 'preload.cjs');
-  assert.deepEqual(app.state.loadedUrls, ['http://127.0.0.1:54321/index.html']);
+  assert.equal(app.state.loadedUrls[app.state.loadedUrls.length - 1], 'http://127.0.0.1:54321/index.html');
+  assert.ok(app.state.loadedUrls.every(u => u.startsWith('http://127.0.0.1:')), 'all startup loads stay on local loopback origin');
   assert.equal(app.state.serverRootDir, path.resolve(projectRoot));
 
   // will-navigate and setWindowOpenHandler

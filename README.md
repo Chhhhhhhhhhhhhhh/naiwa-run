@@ -6,7 +6,7 @@
 
 一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页！
 
-[![版本](https://img.shields.io/badge/版本-v1.8.1-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.8.2-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
@@ -54,6 +54,26 @@
 这一代把「跑起来不尖峰、不烫手、不假亮按钮」放在第一位：**赛道随机数消耗顺序、障碍布局、跑速与碰撞结果 100% 保持原样**，同种子挑战与 v1.7.0 完全兼容。内置可复现的独立性能基准脚本 `scripts/benchmark-perf.mjs`（不进默认 `npm test`），从冷启动、Draw Call、纯 JS 逻辑、4×CPU 帧率矩阵、超量资源回收与同种子回放逐项设硬卡点。
 
 > **🔥 v1.8.1 紧急修复（手机横滑连变两道）**：修复手机端「只滑了一下屏幕，角色却连续换了两条跑道」的问题。根因是旧手势在位移达到约 21px 小阈值触发变道后，**立即把锚点重置到当前手指位置**，玩家一次正常 50–80px 横滑的后半段/惯性回甩又跨过新锚点阈值，触发第二次甚至多次变道。v1.8.1 改为**单触点动作锁**：一根手指从按下到抬起最多只执行一次横滑、上跳或下滑，滑出即锁定该触点（不重置锚点），手指完全离开屏幕后的下一次触摸才解锁；阈值调整为短边 **8%（28–48px）** 防手抖，方向按主轴判定，点按跳保持不变；找回/交接中的触点同样锁定至重新落指，杜绝交接误滑。新增 Playwright 触屏手势回归套件 `tests/browser/touch-gesture.spec.mjs`（5 项硬断言）纳入 CI 必过门禁。
+
+### 🛡️ v1.8.2 恶性 Bug 集中大修（存档找回与防丢 / 软锁清零 / 公平与后台冻结）
+
+本版不改玩法数值与关卡难度，专攻会让玩家**丢存档、卡死只能杀进程、弹窗底下裸跑被撞死、同种子 PK 路线偏移、更新包下载/安装失败**的恶性问题：
+
+| 级别 | 根因（修复前） | v1.8.2 修复方案 |
+| :--- | :--- | :--- |
+| **P0 桌面重启丢全部存档** | Windows 桌面端每次启动本地静态服务用随机空闲端口，`localStorage` 按 `127.0.0.1:端口` 隔离，重启端口变了就读不到旧奶瓶/皮肤/成就/纪录；软渲染兼容重启同样中招 | **固定并持久化首选端口**到 `userData/naiwa-server-port.json`（默认 `37911`，被占自动顺延一次选定后永久复用，origin 终身恒定）；**老玩家旧端口存档自动找回**：扫描 LevelDB 历史 `127.0.0.1` 端口，用同一主窗口临时切到旧 origin 读出 `naiwa*` 键，回当前 origin **只补缺、绝不覆盖新数据**，写迁移标记防重复 |
+| **P0 祝福池抽空永久卡死** | 12 个祝福满级（24 级）+ 3 个组合进化共 27 次有效抽卡后，第 28 次里程碑/叠加抽卡开出 **0 张卡**仍进入 `draft` 状态；该状态屏蔽 Esc、手柄、Android 返回键且无菜单按钮，只能杀进程 | `openDraft` 检测空池直接**不开抽卡**：清空积压队列、冷却 10s、保持 `play` 继续奔跑、关闭抽卡 UI，发放**里程碑保底 +10🍼** 并弹出「祝福已全部毕业」提示 |
+| **P1 弹窗未关底下裸跑** | 设置/每日/商店/更新面板打开时，键盘在 `<select>`/`<textarea>` 聚焦按 Enter/Space、`P` 键、手柄 Start 仍恢复或开启对局；外部开局弹窗残留盖在画面上 | 键盘统一拦截所有模态框（含 `DirectorSys` 设置/每日与更新面板）及 `INPUT/TEXTAREA/SELECT/contentEditable`；手柄全弹窗门控移动与 Start 暂停；`resetGame` 与 `togglePause` 恢复前通过官方关闭接口同步关闭所有阻塞弹窗与内部标志；设置打开自动聚焦关闭按钮 |
+| **P1 后台过场自动裸跑** | Android 半透明原生页面/权限弹窗退后台时 `document.hidden` 仍为 `false`，`nativeBgSuspended` 只写不读，处于 `intro` 过场会在后台自动播完进入 `play` 裸跑被撞 | `loop()` 早退条件纳入 `nativeBgSuspended`；切后台立即冻结帧循环并回写存档，回前台 `naiwa-app-state` 恢复 |
+| **P1 金牌免死误扣护盾** | 金牌免死 `tryPassSave` 清理周围障碍调 `throwObstacle(o)` 漏传 `{free:true}`，每抛飞 1 个障碍扣 1 层护盾，免死反而多扣几层甲 | 改传 `throwObstacle(o, { free: true })`，免死清场不再消耗护盾层数 |
+| **P1 同种子挑战路线偏移** | 火箭飞行 `spawnAerialPowder`/`triggerRocketFlight` 额外消耗主赛道 `rngState`、道具抽奖读取动态 `nextRocketAllowed`（地面吃到火箭与空中飞过改写不同）、老师扔粉笔洗牌/数量/间隔也消耗主 `rngState`、本地商店开局消耗品直接改变初始条件 | 同种子挑战局**不消耗也不应用**本地商店消耗品；高空奶粉、`nextRocketAllowed` 改纯位置哈希，道具类型改纯位置整数哈希（零主 RNG 副作用）；**老师扔粉笔拆到独立 `chalkRngState` 随机流**；普通非挑战局保持原随机序列不变 |
+| **P1 导入/撤销被旧内存回写覆盖** | 导入或撤销存档后延迟 350ms 重载期间，`pagehide`/`visibilitychange`/`requestIdleCallback`/定时器把旧内存状态异步写回 `localStorage`，覆盖刚导入的新档；导入失败若一直抑制则后续不存盘 | 商店/成就/每日导演单统一在导入与撤销**前**调 `prepareForExternalReplace` 抑制本地回写；失败未重载时自动解除抑制并恢复保存；另补跨标签页 `storage` 事件同步，防多开标签旧快照覆盖新购买 |
+| **P1 存储满购买静默丢档** | `saveData`/`saveNow`/`saveDaily` 无条件先清 `dirty` 再写 `localStorage`，存储配额满写失败返回 `false` 后 `dirty` 已丢，之后 `flushSave`/`pagehide` 不再补写 | 仅在 `safeStorage.set` 成功后才清 `dirty`；失败保留脏标记、安排 2s 退避重试并在恢复后 `flushSave` 补齐；购买落盘失败弹出明确提示 |
+| **P1 `?start=` 调试局吞任务奖** | 调试空降局里导演单照常累计并弹出达成提示，但因调试局不发钱包奖励导致**奖励提示发了、奶瓶为 0、任务次数却永久消耗** | 真实对局的 `dailyMetric` 在 `isDebug()`（含 `?start=` 与测试强制局）直接跳过；测试钩子 `_testDailyMetric` 显式传参仍可测任务逻辑；跨午夜自动切换当日新任务 |
+| **P1 Android 更新安装与下载稳定性** | ①后台下载完直接拉起安装器被 Android 10+ BAL 静默拦截；②未正确 `handleOnDestroy` 取消旧下载，多实例并发写同一 `.part`；③HTTP 416/Content-Range 起点不符/字节超发无自愈，尺寸校验重试预算死循环；④跳转「未知来源权限」设置页失败被吞掉却谎报已跳转 | 原生插件全面加固：后台校验完成进入 `ready` 并提示回来自动安装，`handleOnResume` 按 2s 节流自动拉起；`GLOBAL_PART_FILE_LOCK` 跨实例互斥 + `handleOnDestroy` 断连取消并 `shutdownNow`；HTTP 416 / 非法 `Content-Range` 删除 `.part` 从零重下（最多自愈 1 次），读流超尺寸立即报错，完整性重下用独立计数严格限 1 次；权限设置页返回 `boolean`，失败时明确报错不再假提示；两份 Java 源码 SHA-256 与 9 项保护关键串纳入契约硬断言 |
+| **P1 桌面启动失败永久白窗** | 本地静态服务首次 `loadURL` 异常只 `console.error`，窗口永久空白无反馈 | 本地服务监听状态自检 + 最多 4 次退避重试加载 `index.html`；最终失败展示内置中文恢复页（「重试加载」「退出」），`second-instance` 在失败态下主动重新拉起游戏页 |
+
+新增自动化验证：Node 单测扩至 **115 项**（新增 `tests/stability-v182.test.mjs` 覆盖迁移合并、固定端口绑定与 `EADDRINUSE`、存储满恢复补写与导入防覆盖）；新增 Playwright 稳定性回归套件 `tests/browser/stability-regression.spec.mjs`（6 大组硬断言，覆盖弹窗键盘/手柄隔离、空祝福池不死锁、金牌不扣盾、`nativeBgSuspended` 冻结 `intro`、调试局不吞任务奖、同种子挑战火箭+消耗品布局逐字节一致），已注册进 `scripts/run-browser-tests.mjs` 纳入 CI 必过门禁。
 
 ### 1. 四档画质 + 三档帧率（设置面板或暂停页直接调）
 
@@ -354,7 +374,7 @@ python -m http.server 8080
 | :--- | :--- | :--- |
 | `seed` | `?seed=123456` | 指定赛道随机种子；点「开跑」直接进跑图，重开保持同一种子 |
 | `target` | `?seed=123456&target=888` | 配合 `seed` 设定好友目标成绩，用于实时比分差与结算胜负判定 |
-| `start` | `?start=3000` | 空降调试起点米数（调试模式不写最佳纪录、成就与商店奶瓶，不影响正常存档） |
+| `start` | `?start=3000` | 空降调试起点米数（调试模式不写最佳纪录、商店成就、商店奶瓶与每日导演单进度/奖励，不影响正常存档） |
 | `mode` | `?mode=classic` / `?mode=director` | 显式指定本局模式（`seed` 挑战链接始终优先强制经典规则） |
 | `perf` | `?perf=1` | 临时打开左上角性能监控浮层（FPS / P95 / 跨 pass Draw Call / 内部分辨率） |
 | `shaderdebug` | `?shaderdebug=1` | 开发排障：打开 three.js 同步 Shader 编译/链接日志校验（平时默认关闭以加速启动） |
@@ -363,12 +383,12 @@ python -m http.server 8080
 
 ```bash
 npm install
-npm test                       # 109 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
+npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
 node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
-node scripts/run-browser-tests.mjs       # Playwright：导演 41 项 + 网页更新 8 项 + 触屏手势回归 5 项
-npm run sync:version -- --tag v1.8.1     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.8.1 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
+node scripts/run-browser-tests.mjs       # Playwright：导演 41 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组
+npm run sync:version -- --tag v1.8.2     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.8.2 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）

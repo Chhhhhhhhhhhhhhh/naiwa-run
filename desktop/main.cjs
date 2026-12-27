@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const http = require('node:http');
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
 
 // 兼容模式（用户显式点击「兼容模式启动」重启时携带 --software-webgl）：强制 SwiftShader 软渲染，绕过显卡驱动 WebGL 失败死循环
@@ -13,6 +14,10 @@ if (initialArgv.includes('--software-webgl') && app.commandLine && typeof app.co
 }
 const { startStaticServer } = require('./http-server.cjs');
 const { createUpdaterController } = require('./updater-core.cjs');
+const {
+  discoverHistoricalPorts, mergeLocalStorageSnapshots,
+  buildReadScript, buildMigrationStatusScript, buildWriteMergedScript,
+} = require('./storage-migration.cjs');
 
 const SAVE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 const FOCUS_STALE_INTERVAL_MS = 5 * 60 * 1000;
@@ -26,6 +31,7 @@ let serverOrigin = '';
 let updaterController = null;
 let settingsPath = null;
 let ipcRegistered = false;
+let mainLoadFailed = false;
 
 function isAllowedExternalUrl(rawUrl) {
   try {
@@ -539,12 +545,109 @@ function createSmokeHarness(win) {
   return harness;
 }
 
+function openLoopbackOriginServer(port) {
+  return new Promise((resolve) => {
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('<!doctype html><html><head><meta charset="utf-8"><title>m</title></head><body>m</body></html>');
+    });
+    const onErr = () => resolve(null);
+    srv.once('error', onErr);
+    try {
+      srv.listen(port, '127.0.0.1', () => {
+        srv.removeListener('error', onErr);
+        srv.on('error', () => {});
+        resolve({
+          close: () => {
+            try {
+              if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+              srv.close(() => {});
+            } catch {}
+          },
+        });
+      });
+    } catch { resolve(null); }
+  });
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('timeout')), ms); if (t && t.unref) t.unref(); }),
+  ]);
+}
+
+// 从旧随机端口 origin 找回历史 localStorage 到当前固定端口 origin（只补缺不覆盖，全程复用同一个窗口）
+async function migrateLegacyPortStorage(win, currentOrigin, currentPort) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    await win.loadURL(`${currentOrigin}/version.json`);
+    const status = await win.webContents.executeJavaScript(buildMigrationStatusScript());
+    if (status && status.marker === String(currentPort) && status.hasShop) return;
+    const ports = discoverHistoricalPorts(app.getPath('userData'), currentPort);
+    const snaps = [];
+    if (ports.length) {
+      for (const p of ports.slice(0, 10)) {
+        if (win.isDestroyed()) break;
+        const srv = await openLoopbackOriginServer(p);
+        if (!srv) continue;
+        try {
+          await withTimeout(win.loadURL(`http://127.0.0.1:${p}/__naiwa_migrate`), 3500);
+          const dump = await withTimeout(win.webContents.executeJavaScript(buildReadScript()), 2000);
+          if (dump && typeof dump === 'object' && !Array.isArray(dump)) snaps.push({ data: dump });
+        } catch {} finally { srv.close(); }
+      }
+      if (win.isDestroyed()) return;
+      await win.loadURL(`${currentOrigin}/version.json`);
+    }
+    const merged = mergeLocalStorageSnapshots(snaps);
+    await win.webContents.executeJavaScript(buildWriteMergedScript(merged, currentPort));
+  } catch (err) {
+    console.warn('[naiwa] legacy localStorage migration skipped:', (err && err.message) || err);
+  }
+}
+
+function buildLoadFailureHtml(origin) {
+  const safeOrigin = JSON.stringify(String(origin || ''));
+  return `<!doctype html><html><head><meta charset="utf-8"><title>奶娃快跑 - 本地加载重试</title><style>
+body{margin:0;background:#173632;color:#f8f1dc;font-family:"Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+.box{max-width:480px;padding:32px;background:#20473d;border:2px solid #ffcf3f;border-radius:14px;text-align:center}
+h2{margin:0 0 12px;color:#ffcf3f}p{line-height:1.6;font-size:14px;color:#cde9df}
+button{font-size:16px;font-weight:700;padding:10px 22px;margin:12px 6px 0;border-radius:8px;border:none;cursor:pointer}
+.y{background:#ffcf3f;color:#173632}.g{background:#cde9df;color:#173632}
+</style></head><body><div class="box"><h2>本地游戏服务暂未响应</h2><p>本地静态页面加载失败。可点击下方「重试加载」，或退出后重新启动游戏。</p>
+<button class="y" id="retry">重试加载</button><button class="g" id="quit">退出</button></div>
+<script>document.getElementById('retry').onclick=()=>{location.href=${safeOrigin}+'/index.html'};document.getElementById('quit').onclick=()=>{window.close()};</script>
+</body></html>`;
+}
+
 async function bootstrap() {
   Menu.setApplicationMenu(null);
 
   const rootDir = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
-  serverHandle = await startStaticServer({ rootDir });
+  // 固定并持久化本地 HTTP 端口，保证每次启动页面 origin（http://127.0.0.1:port）恒定，localStorage 不再因端口漂移丢档
+  const userDataDir = app.getPath('userData');
+  const portFile = path.join(userDataDir, 'naiwa-server-port.json');
+  const DEFAULT_HTTP_PORT = 37911;
+  let savedPort = 0;
+  try {
+    const saved = JSON.parse(fs.readFileSync(portFile, 'utf8'));
+    if (saved && Number.isInteger(saved.port) && saved.port >= 1024 && saved.port <= 65535) savedPort = saved.port;
+  } catch {}
+  const candidates = [];
+  if (savedPort) candidates.push(savedPort);
+  if (!candidates.includes(DEFAULT_HTTP_PORT)) candidates.push(DEFAULT_HTTP_PORT);
+  serverHandle = null;
+  for (const p of candidates) {
+    try { serverHandle = await startStaticServer({ rootDir, port: p }); break; }
+    catch (err) { if (!err || err.code !== 'EADDRINUSE') throw err; }
+  }
+  if (!serverHandle) serverHandle = await startStaticServer({ rootDir });
   serverOrigin = serverHandle.origin;
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.writeFileSync(portFile, JSON.stringify({ port: serverHandle.port }) + '\n');
+  } catch {}
 
   settingsPath = path.join(app.getPath('userData'), 'naiwa-desktop-settings.json');
 
@@ -658,14 +761,39 @@ async function bootstrap() {
 
   const smoke = process.env.NAIWA_SMOKE_OUT ? createSmokeHarness(mainWindow) : null;
 
-  try {
-    await mainWindow.loadURL(`${serverOrigin}/index.html`);
-  } catch (err) {
-    if (smoke) {
-      smoke.pushError('did-fail-load', String((err && err.message) || err), true);
-    } else {
-      console.error('[naiwa] failed to load local index.html:', err);
+  if (!smoke) {
+    await migrateLegacyPortStorage(mainWindow, serverOrigin, serverHandle.port);
+  }
+
+  let loaded = false;
+  let lastLoadErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await mainWindow.loadURL(`${serverOrigin}/index.html`);
+      loaded = true;
+      mainLoadFailed = false;
+      break;
+    } catch (err) {
+      lastLoadErr = err;
+      if (smoke) {
+        smoke.pushError('did-fail-load', String((err && err.message) || err), true);
+        break;
+      }
+      try {
+        if (!serverHandle || !serverHandle.server || !serverHandle.server.listening) {
+          serverHandle = await startStaticServer({ rootDir, port: serverHandle && serverHandle.port });
+          serverOrigin = serverHandle.origin;
+        }
+      } catch {}
+      if (attempt < 3) await new Promise(r => { const t = setTimeout(r, 400 * (attempt + 1)); if (t && t.unref) t.unref(); });
     }
+  }
+  if (!loaded && !smoke) {
+    mainLoadFailed = true;
+    console.error('[naiwa] failed to load local index.html after retries:', lastLoadErr);
+    try {
+      await mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(buildLoadFailureHtml(serverOrigin)));
+    } catch {}
   }
 
   if (smoke) {
@@ -679,6 +807,10 @@ if (!gotSingleInstanceLock) {
 } else {
   app.on('second-instance', () => {
     focusMainWindow();
+    if (mainLoadFailed && mainWindow && !mainWindow.isDestroyed()) {
+      mainLoadFailed = false;
+      mainWindow.loadURL(`${serverOrigin}/index.html`).catch(() => { mainLoadFailed = true; });
+    }
   });
 
   app.whenReady().then(bootstrap).catch((err) => {

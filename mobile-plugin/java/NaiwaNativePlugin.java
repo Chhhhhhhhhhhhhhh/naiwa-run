@@ -71,15 +71,24 @@ public class NaiwaNativePlugin extends Plugin {
     private volatile boolean cancelRequested = false;
     private volatile HttpsURLConnection activeConnection = null;
     private volatile boolean awaitingInstallPermission = false;
+    private volatile boolean activityForeground = true;
+    private volatile boolean installDeferredUntilForeground = false;
     private volatile File verifiedApkFile = null;
     private volatile String verifiedSha256 = null;
     private volatile long verifiedVersionCode = 0L;
     private volatile long lastResumeLaunchAtMs = 0L;
+    private static final Object GLOBAL_PART_FILE_LOCK = new Object();
     private OnBackPressedCallback backPressedCallback = null;
 
     private static final class DownloadCancelledException extends Exception {
         DownloadCancelledException() {
             super("cancelled");
+        }
+    }
+
+    private static final class RangeNotSatisfiedException extends IOException {
+        RangeNotSatisfiedException(String message) {
+            super(message);
         }
     }
 
@@ -197,6 +206,15 @@ public class NaiwaNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        try {
+            // 销毁即取消本实例未完成下载并断开连接，防止已销毁旧线程与新实例并发写同一个 .part
+            sessionGeneration.incrementAndGet();
+            cancelRequested = true;
+            HttpsURLConnection c = activeConnection;
+            if (c != null) { try { c.disconnect(); } catch (Exception ignored) {} }
+            activeConnection = null;
+            executor.shutdownNow();
+        } catch (Exception ignored) {}
         removeBackCallback();
         super.handleOnDestroy();
     }
@@ -327,7 +345,16 @@ public class NaiwaNativePlugin extends Plugin {
         started.put("metered", isNetworkMetered());
         call.resolve(started);
 
-        executor.execute(() -> runDownloadAndInstall(url, sha256, size, versionCode, gen));
+        try {
+            executor.execute(() -> {
+                synchronized (GLOBAL_PART_FILE_LOCK) {
+                    runDownloadAndInstall(url, sha256, size, versionCode, gen);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            downloading.set(false);
+            call.reject("更新任务已终止，请重新启动应用后重试");
+        }
     }
 
     @PluginMethod
@@ -366,6 +393,7 @@ public class NaiwaNativePlugin extends Plugin {
             return;
         }
 
+        try {
         executor.execute(() -> {
             try {
                 VerifyResult vr = verifyApkFile(target, expectedSha);
@@ -388,15 +416,23 @@ public class NaiwaNativePlugin extends Plugin {
                         call.reject("无法启动系统安装器");
                     }
                 } else {
-                    awaitingInstallPermission = true;
-                    emitStateWithVersion("need-permission", PERMISSION_MSG_FIRST, vr.archiveVersionCode);
-                    launchUnknownSourcesSettings();
-                    call.resolve(new JSObject().put("launched", false).put("needPermission", true));
+                    if (launchUnknownSourcesSettings()) {
+                        awaitingInstallPermission = true;
+                        emitStateWithVersion("need-permission", PERMISSION_MSG_FIRST, vr.archiveVersionCode);
+                        call.resolve(new JSObject().put("launched", false).put("needPermission", true));
+                    } else {
+                        awaitingInstallPermission = false;
+                        emitError("无法打开系统安装权限设置页，请到系统设置手动允许安装未知应用", vr.archiveVersionCode);
+                        call.reject("无法打开系统安装权限设置页");
+                    }
                 }
             } catch (Exception e) {
                 call.reject("重试安装失败", e);
             }
         });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            call.reject("安装重试任务已终止，请重新启动应用后重试");
+        }
     }
 
     @PluginMethod
@@ -517,27 +553,30 @@ public class NaiwaNativePlugin extends Plugin {
 
     @Override
     protected void handleOnPause() {
+        activityForeground = false;
         super.handleOnPause();
         emitAppState(false);
     }
 
     @Override
     protected void handleOnResume() {
+        activityForeground = true;
         super.handleOnResume();
         emitAppState(true);
         try {
             File file = verifiedApkFile;
-            if (!(awaitingInstallPermission && file != null && file.exists())) {
-                return;
-            }
+            boolean deferred = installDeferredUntilForeground && file != null && file.exists();
+            boolean awaitingPerm = awaitingInstallPermission && file != null && file.exists();
+            if (!deferred && !awaitingPerm) return;
             Context context = getContext();
             PackageManager pm = context.getPackageManager();
             if (pm.canRequestPackageInstalls()) {
                 long now = System.currentTimeMillis();
                 synchronized (installLaunchLock) {
-                    if (!awaitingInstallPermission) return;
+                    if (!deferred && !awaitingInstallPermission) return;
                     if (now - lastResumeLaunchAtMs < 2000L) return;
                     awaitingInstallPermission = false;
+                    installDeferredUntilForeground = false;
                     lastResumeLaunchAtMs = now;
                 }
                 if (launchInstallerSafely(file)) {
@@ -546,7 +585,8 @@ public class NaiwaNativePlugin extends Plugin {
                 } else {
                     emitError("无法启动系统安装器，请点击重试安装", verifiedVersionCode);
                 }
-            } else {
+            } else if (awaitingInstallPermission) {
+                installDeferredUntilForeground = false;
                 emitStateWithVersion("need-permission", PERMISSION_MSG_RETURN, verifiedVersionCode);
             }
         } catch (Exception ignored) {
@@ -603,7 +643,9 @@ public class NaiwaNativePlugin extends Plugin {
 
             // Attempt 0 may resume an existing .part; on integrity/size mismatch with a resumed prefix,
             // wipe and retry once from byte 0 automatically. Never loop beyond 2 attempts.
-            for (int attempt = 0; attempt < 2; attempt++) {
+            int rangeResetCount = 0;
+            int integrityResetCount = 0;
+            for (int attempt = 0; attempt < 5; attempt++) {
                 if (isCancelled(gen)) {
                     cancelRequested = false;
                     return;
@@ -613,7 +655,18 @@ public class NaiwaNativePlugin extends Plugin {
                 if (!(size > 0L && existing == size)) {
                     emitDownloadProgress(existing, size > 0L ? size : existing, percentFor(existing, size));
                     // IOException from network/read leaves .part intact for resume.
-                    downloadToFile(url, size, partFile, existing, gen, versionCode);
+                    try {
+                        downloadToFile(url, size, partFile, existing, gen, versionCode);
+                    } catch (RangeNotSatisfiedException rangeErr) {
+                        // HTTP 416 或异常 Content-Range：必须清除失效 .part 从字节 0 重下，绝不能保留旧偏移无限 416
+                        if (rangeResetCount < 1) {
+                            rangeResetCount++;
+                            deleteQuietly(partFile);
+                            existing = 0L;
+                            continue;
+                        }
+                        throw rangeErr;
+                    }
                     if (isCancelled(gen)) {
                         cancelRequested = false;
                         return;
@@ -622,7 +675,8 @@ public class NaiwaNativePlugin extends Plugin {
                     long onDisk = partFile.exists() ? partFile.length() : 0L;
                     boolean sizeValid = size > 0L ? (onDisk == size) : (onDisk > 0L);
                     if (!sizeValid) {
-                        if (attempt == 0 && resumedPrefix) {
+                        if (resumedPrefix && integrityResetCount < 1) {
+                            integrityResetCount++;
                             deleteQuietly(partFile);
                             existing = 0L;
                             continue;
@@ -652,7 +706,8 @@ public class NaiwaNativePlugin extends Plugin {
                     // Never resume a corrupt or untrusted payload: delete both .apk temp and .part.
                     deleteQuietly(apkFile);
                     deleteQuietly(partFile);
-                    if (attempt == 0 && resumedPrefix) {
+                    if (resumedPrefix && integrityResetCount < 1) {
+                        integrityResetCount++;
                         existing = 0L;
                         continue;
                     }
@@ -684,6 +739,15 @@ public class NaiwaNativePlugin extends Plugin {
 
     private void proceedToInstallAfterVerify(File apkFile, long versionCode) {
         Context context = getContext();
+        if (!activityForeground) {
+            // Android 10+ 后台启动 Activity 会被系统静默拦截：延迟到 handleOnResume 回前台再拉起安装器
+            synchronized (installLaunchLock) {
+                installDeferredUntilForeground = true;
+                awaitingInstallPermission = false;
+            }
+            emitStateWithVersion("ready", "安装包已下载完成：回到游戏将自动弹出安装，也可点按钮立即安装", versionCode);
+            return;
+        }
         PackageManager pm = context.getPackageManager();
         if (pm.canRequestPackageInstalls()) {
             awaitingInstallPermission = false;
@@ -692,10 +756,12 @@ public class NaiwaNativePlugin extends Plugin {
             } else {
                 emitError("无法打开系统安装器，请稍后重试", versionCode);
             }
-        } else {
+        } else if (launchUnknownSourcesSettings()) {
             awaitingInstallPermission = true;
             emitStateWithVersion("need-permission", PERMISSION_MSG_FIRST, versionCode);
-            launchUnknownSourcesSettings();
+        } else {
+            awaitingInstallPermission = false;
+            emitError("无法打开系统安装权限设置页，请到系统设置手动允许安装未知应用", versionCode);
         }
     }
 
@@ -750,8 +816,15 @@ public class NaiwaNativePlugin extends Plugin {
                     continue;
                 }
 
+                if (code == 416) {
+                    throw new RangeNotSatisfiedException("服务器返回 416，本地续传分片超出范围");
+                }
                 boolean append;
                 if (code == 206 && existing > 0L) {
+                    String cr = conn.getHeaderField("Content-Range");
+                    if (!isValidContentRangeStart(cr, existing)) {
+                        throw new RangeNotSatisfiedException("Content-Range 起点异常: " + cr);
+                    }
                     append = true;
                 } else if (code == 200) {
                     // Server ignored Range or no resume requested: overwrite from byte 0.
@@ -787,6 +860,9 @@ public class NaiwaNativePlugin extends Plugin {
                     }
                     out.write(buffer, 0, n);
                     received += n;
+                    if (expectedSize > 0L && received > expectedSize) {
+                        throw new IOException("下载字节数超出预期安装包大小");
+                    }
                     long now = System.currentTimeMillis();
                     if (lastEmitBytes < 0L || received - lastEmitBytes >= PROGRESS_BYTES_STEP || now - lastEmitMs >= PROGRESS_TIME_STEP_MS) {
                         emitDownloadProgress(received, total > 0L ? total : received, percentFor(received, total));
@@ -910,23 +986,39 @@ public class NaiwaNativePlugin extends Plugin {
         }
     }
 
-    private void launchUnknownSourcesSettings() {
+    private boolean isValidContentRangeStart(String header, long expectedStart) {
         try {
-            Context context = getContext();
+            if (header == null) return false;
+            String s = header.trim().toLowerCase(Locale.ROOT);
+            if (!s.startsWith("bytes ")) return false;
+            int dash = s.indexOf('-');
+            if (dash <= 6) return false;
+            long start = Long.parseLong(s.substring(6, dash).trim());
+            return start == expectedStart;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean launchUnknownSourcesSettings() {
+        Context context = getContext();
+        try {
             Intent settingsIntent = new Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:" + context.getPackageName())
             );
             settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(settingsIntent);
+            return true;
+        } catch (Exception e) {
             try {
-                context.startActivity(settingsIntent);
-            } catch (ActivityNotFoundException e) {
                 Intent plain = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
                 plain.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(plain);
+                return true;
+            } catch (Exception e2) {
+                return false;
             }
-        } catch (Exception ignored) {
-            // Settings launch is best-effort; state event already emitted.
         }
     }
 

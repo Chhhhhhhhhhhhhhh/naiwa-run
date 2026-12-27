@@ -23,7 +23,7 @@
   for (const f of C.FUSION_DEFS) FUSION_BY_ID[f.id] = f;
 
   function storeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function storeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function storeSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   function storeJson(k, fallback) { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fallback; } catch (e) { return fallback; } }
 
   let host = null;
@@ -105,6 +105,7 @@
   let lastBannerKey = '';
   let lastDailyBadgeKey = '';
   let dailySaveTimer = null, dailySaveDirty = false, dailyFlushBound = false;
+  let dailySuppressSave = false;
   let reportedDistMetric = 0, reportedComboMetric = 0, lastComboReportAt = 0, lastQuizCacheKey = '__init__';
 
   /* ---------------- 工具 ---------------- */
@@ -132,6 +133,7 @@
   /* ---------------- 生命周期 ---------------- */
   function reset(mode, seed) {
     currentMode = mode === 'classic' ? 'classic' : 'director';
+    try { ensureDaily(); } catch (e) {}
     active = currentMode === 'director';
     runSeed = (seed >>> 0) || 1;
     eventInst = null; eventDef = null; eventMods = C.getDefaultEventModifiers();
@@ -664,6 +666,21 @@
   function openDraft() {
     const G = host.G;
     const res = C.openDraft(draftState);
+    const options = res && Array.isArray(res.options) ? res.options : [];
+    if (!options.length) {
+      // 祝福与组合进化全部毕业（池空）：绝不开 0 张卡的 draft 永久死锁，改为保底奶瓶奖励并清空积压队列
+      openedDraft = null;
+      draftOpen = false;
+      draftQueue = 0;
+      draftCooldown = Math.max(draftCooldown, 10);
+      if (G.state === 'draft') G.state = 'play';
+      closeDraftUI();
+      host.setNeedsRender();
+      safeCall(host.audio.duckBGM, false);
+      try { if (typeof host.grantRunBottles === 'function') host.grantRunBottles(10, { countAsPickup: false }); } catch (e) {}
+      safeCall(host.popup, '🎉 祝福已全部毕业！里程碑保底 +10🍼', '#ffcf3f');
+      return;
+    }
     openedDraft = res.openedState;
     draftOpen = true;
     draftFocus = 0;
@@ -671,7 +688,7 @@
     G.jumpBuffer = 0; G.pendingSlide = false; G.sliding = 0;
     host.clearActiveTouch();
     host.setNeedsRender();
-    renderDraftCards(res.options);
+    renderDraftCards(options);
     el.draftOverlay.classList.remove('hidden');
     safeCall(host.audio.draftOpen);
     safeCall(host.audio.duckBGM, true);
@@ -767,8 +784,14 @@
     if (!saved || saved.date !== daily.date) storeSet(DAILY_KEY, JSON.stringify(daily));
     return daily;
   }
-  function saveDaily() { if (daily) { dailySaveDirty = false; storeSet(DAILY_KEY, JSON.stringify(daily)); } }
+  function saveDaily() {
+    if (dailySuppressSave || !daily) return false;
+    const ok = storeSet(DAILY_KEY, JSON.stringify(daily));
+    dailySaveDirty = !ok;
+    return ok;
+  }
   function scheduleSaveDaily() {
+    if (dailySuppressSave) return;
     dailySaveDirty = true;
     if (dailySaveTimer) return;
     dailySaveTimer = setTimeout(() => {
@@ -782,13 +805,22 @@
     }, 1200);
   }
   function flushDailySave() {
+    if (dailySuppressSave) return;
     if (dailySaveTimer) { clearTimeout(dailySaveTimer); dailySaveTimer = null; }
     if (dailySaveDirty || daily) {
       if (dailySaveDirty) saveDaily();
     }
   }
+  // 导入/撤销前调用：阻断旧内存定时器、idle 回调与 pagehide/visibilitychange 把刚写入的新档覆盖回滚
+  function prepareDailyForExternalReplace() {
+    dailySuppressSave = true;
+    dailySaveDirty = false;
+    lastDistMetric = reportedDistMetric;
+    lastComboMetric = reportedComboMetric;
+    if (dailySaveTimer) { clearTimeout(dailySaveTimer); dailySaveTimer = null; }
+  }
   function flushDistanceComboMetrics(comboOnly = false, nowMs = performance.now()) {
-    if (!daily) return;
+    if (dailySuppressSave || !daily) return;
     if (!comboOnly && lastDistMetric > reportedDistMetric) {
       const v = lastDistMetric; reportedDistMetric = v;
       dailyMetric('run_distance', v);
@@ -805,10 +837,15 @@
   function bindDailyFlush() {
     if (dailyFlushBound || typeof window === 'undefined') return;
     dailyFlushBound = true;
-    window.addEventListener('pagehide', () => { flushDistanceComboMetrics(); flushDailySave(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { flushDistanceComboMetrics(); flushDailySave(); } });
+    window.addEventListener('pagehide', () => { if (dailySuppressSave) return; flushDistanceComboMetrics(); flushDailySave(); });
+    document.addEventListener('visibilitychange', () => { if (!dailySuppressSave && document.hidden) { flushDistanceComboMetrics(); flushDailySave(); } });
   }
-  function dailyMetric(metric, value) {
+  function dailyMetric(metric, value, allowDebugInTest = false) {
+    if (dailySuppressSave) return;
+    // 真实对局中调试/空降(?start=)模式不发导演单奖励（避免钱包 0 入账却永久消耗完成次数）
+    if (!allowDebugInTest && host && typeof host.isDebug === 'function' && host.isDebug()) return;
+    // 挂机跨午夜自动切到当日新任务
+    if (daily && daily.date !== C.localDateKey(new Date())) { ensureDaily(); resetDailyMetricReporters(); }
     if (!daily) return;
     const res = C.recordDailyMetric(daily, metric, value, currentMode);
     daily = res.state;
@@ -877,6 +914,7 @@
     setSaveStatus('', false);
     el.settingsModal?.classList.remove('hidden');
     safeCall(host.audio.click);
+    try { el.btnSettingsClose?.focus({ preventScroll: true }); } catch (e) {}
   }
   function closeSettings() { settingsOpen = false; el.settingsModal?.classList.add('hidden'); }
   function setSaveStatus(text, isError) {
@@ -903,11 +941,25 @@
     const sum = check.summary || {};
     const msg = `将覆盖当前奶瓶商店、成就与纪录（导入含 ${sum.keysCount ?? '?'} 项数据，奶瓶余额 ${sum.bottles ?? '?'}）。\n覆盖前会自动备份，可点“撤销上次导入”恢复。\n\n确认导入吗？`;
     if (typeof window.confirm === 'function' && !window.confirm(msg)) { setSaveStatus('已取消导入，当前存档未改动', false); return; }
+    suppressAllModuleWritesForImport();
     const res = window.NaiwaSaveSys.importText(String(text || '').trim());
-    if (!res.ok) { setSaveStatus(`导入失败：${res.reason || '未知错误'}`, true); return; }
+    if (!res.ok) { dailySuppressSave = false; restoreModuleWritesAfterFailedImport(); setSaveStatus(`导入失败：${res.reason || '未知错误'}`, true); return; }
     setSaveStatus('✅ 存档恢复成功，正在重新加载…', false);
     setTimeout(() => { try { location.reload(); } catch (e) {} }, 350);
   }
+  function suppressAllModuleWritesForImport() {
+    prepareDailyForExternalReplace();
+    safeCall(typeof ShopSys !== 'undefined' && ShopSys && ShopSys.prepareForExternalReplace);
+    safeCall(typeof AchievementSys !== 'undefined' && AchievementSys && AchievementSys.prepareForExternalReplace);
+  }
+  function restoreModuleWritesAfterFailedImport() {
+    // 导入失败未重载页：解除所有模块的写盘抑制并标脏回写当前内存（save-system 内部已回滚 localStorage）
+    dailySuppressSave = false;
+    scheduleSaveDaily();
+    try { window.ShopSys && (window.ShopSys.setSaveSuppressed ? window.ShopSys.setSaveSuppressed(false) : null); } catch (e) {}
+    try { window.AchievementSys && (window.AchievementSys.setSaveSuppressed ? window.AchievementSys.setSaveSuppressed(false) : null); } catch (e) {}
+  }
+  function flushDailySaveForExport() { flushDailySave(); }
   function refreshModeUI() {
     const mode = resolveMode();
     const challenge = !!(host && host.isChallenge());
@@ -1500,14 +1552,14 @@
     }
     el.btnSaveCopy?.addEventListener('click', async () => {
       if (!window.NaiwaSaveSys) return;
-      safeCall(typeof ShopSys !== 'undefined' && ShopSys && ShopSys.flushSave); safeCall(typeof AchievementSys !== 'undefined' && AchievementSys && AchievementSys.flushSave);
+      safeCall(typeof ShopSys !== 'undefined' && ShopSys && ShopSys.flushSave); safeCall(typeof AchievementSys !== 'undefined' && AchievementSys && AchievementSys.flushSave); safeCall(flushDailySaveForExport);
       const code = window.NaiwaSaveSys.exportCode();
       const ok = await copyText(code);
       setSaveStatus(ok ? `✅ 已复制存档码（${code.length} 字符），去另一台设备粘贴恢复即可` : '复制失败，请改用“下载存档文件”', !ok);
     });
     el.btnSaveExport?.addEventListener('click', async () => {
       if (!window.NaiwaSaveSys || !window.NaiwaPlatform) return;
-      safeCall(typeof ShopSys !== 'undefined' && ShopSys && ShopSys.flushSave); safeCall(typeof AchievementSys !== 'undefined' && AchievementSys && AchievementSys.flushSave);
+      safeCall(typeof ShopSys !== 'undefined' && ShopSys && ShopSys.flushSave); safeCall(typeof AchievementSys !== 'undefined' && AchievementSys && AchievementSys.flushSave); safeCall(flushDailySaveForExport);
       const code = window.NaiwaSaveSys.exportCode();
       try {
         const res = await window.NaiwaPlatform.saveTextFile(`naiwa-save-${C.localDateKey(new Date())}.txt`, code);
@@ -1531,9 +1583,10 @@
     el.btnSaveUndo?.addEventListener('click', () => {
       if (!window.NaiwaSaveSys || !window.NaiwaSaveSys.canUndoImport()) return;
       if (typeof window.confirm === 'function' && !window.confirm('将恢复上次导入前的存档快照，并重新加载页面。确认撤销吗？')) return;
+      suppressAllModuleWritesForImport();
       const res = window.NaiwaSaveSys.undoLastImport();
       if (res && res.ok) { setSaveStatus('↩ 已撤销上次导入，正在重新加载…', false); setTimeout(() => { try { location.reload(); } catch (e) {} }, 300); }
-      else setSaveStatus(`撤销失败：${(res && res.reason) || '未知原因'}`, true);
+      else { dailySuppressSave = false; restoreModuleWritesAfterFailedImport(); setSaveStatus(`撤销失败：${(res && res.reason) || '未知原因'}`, true); }
     });
   }
 
@@ -1637,7 +1690,7 @@
       openDraft();
       return openedDraft ? (openedDraft.lastOptions || []).map(c => c.id) : null;
     },
-    _testDailyMetric(metric, value) { ensureDaily(); dailyMetric(metric, value); return daily; },
+    _testDailyMetric(metric, value) { ensureDaily(); dailyMetric(metric, value, true); return daily; },
     _testSetEnergy(v) {
       skillState = { ...skillState, energy: Number(v) || 0, cooldown: 0 };
       if (host && host.G) host.G.directorWorldScale = C.getSkillWorldScale(skillState);

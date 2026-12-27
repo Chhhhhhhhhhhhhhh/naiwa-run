@@ -227,11 +227,11 @@ const ShopSys = (() => {
 
   let saveTimer = null;
   let saveDirty = false;
+  let saveSuppress = false;
 
   function saveData(target = data) {
-    saveDirty = false;
-    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-    safeStorage.set(STORAGE_KEY, JSON.stringify({
+    if (saveSuppress) return false;
+    const ok = safeStorage.set(STORAGE_KEY, JSON.stringify({
       version: STORAGE_VERSION,
       bottles: target.bottles,
       totalEarned: target.totalEarned,
@@ -243,10 +243,20 @@ const ShopSys = (() => {
       unlockedSkins: target.unlockedSkins,
       equippedSkins: target.equippedSkins,
     }));
+    if (ok) {
+      saveDirty = false;
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      return true;
+    }
+    // 写盘失败（存储配额满/权限拒绝）：必须保留 dirty 并安排退避重试，否则之后 flush/pagehide 不再补写导致购买丢档
+    saveDirty = true;
+    if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; if (!saveSuppress && saveDirty) saveData(); }, 2000);
+    return false;
   }
 
   // 与成就系统一致的合并空闲写盘：奶瓶雨/磁吸连续拾取不再每颗同步 localStorage 阻塞主线程
   function scheduleSave() {
+    if (saveSuppress) return;
     saveDirty = true;
     if (saveTimer) return;
     saveTimer = setTimeout(() => {
@@ -261,7 +271,19 @@ const ShopSys = (() => {
   }
 
   function flushSave() {
+    if (saveSuppress) return;
     if (saveDirty || saveTimer) saveData();
+  }
+
+  // 外部导入/撤销即将覆盖 localStorage：停掉本地延迟写盘与卸载回写，防旧内存把刚导入的数据覆盖回滚
+  function prepareForExternalReplace() {
+    saveSuppress = true;
+    saveDirty = false;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  }
+  function setSaveSuppressed(flag) {
+    saveSuppress = !!flag;
+    if (!saveSuppress && saveDirty) scheduleSave();
   }
 
   let data = loadData();
@@ -544,6 +566,8 @@ const ShopSys = (() => {
     syncEntryBadges();
     renderHeaderStats();
     renderContent();
+    const persisted = (typeof targetLastPersistOk === 'boolean') ? targetLastPersistOk : true;
+    void persisted;
     notifyChange();
     return true;
   }
@@ -626,11 +650,12 @@ const ShopSys = (() => {
       notifySkinFocus(skinKey);
     }
 
-    saveData();
+    const persisted = saveData();
     pulseWallet();
     syncEntryBadges();
     renderHeaderStats();
     renderContent();
+    if (!persisted) setNotice('⚠️ 浏览器存储已满，本次购买暂存于内存，请尽快清理存储后再退出', 'warn');
     notifyChange();
     return true;
   }
@@ -1110,6 +1135,15 @@ const ShopSys = (() => {
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
     window.addEventListener('pagehide', flushSave);
+    // 多开标签页外部写入同步：本页无未落盘改动时立即重载内存，避免旧内存快照随后整键覆盖另一标签页的新购买/导入
+    window.addEventListener('storage', e => {
+      if (!e || e.key !== STORAGE_KEY || saveSuppress || saveDirty || saveTimer) return;
+      data = loadData();
+      currentRunEarned = 0;
+      renderHeaderStats();
+      syncEntryBadges();
+      if (modalOpen) renderContent();
+    });
   }
 
   return {
@@ -1138,6 +1172,8 @@ const ShopSys = (() => {
     getBottles: () => data.bottles,
     getState,
     flushSave,
+    prepareForExternalReplace,
+    setSaveSuppressed,
   };
 })();
 

@@ -40,6 +40,22 @@ function nextSeedRand() {
 const sRand = (a, b) => a + nextSeedRand() * (b - a);
 const sChance = p => nextSeedRand() < p;
 const sPick = arr => arr[Math.floor(nextSeedRand() * arr.length)];
+// 老师扔粉笔专用独立随机流：追捕行为随玩家飞行甩开老师而变，绝不能消耗赛道主 rngState（否则飞火箭会改变后续赛道布局）
+function nextChalkRand() {
+  let t = (G.chalkRngState = ((G.chalkRngState || 1) + 0x6D2B79F5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const cRand = (a, b) => a + nextChalkRand() * (b - a);
+const cChance = p => nextChalkRand() < p;
+// 纯位置整数哈希：同种子挑战局的道具类型只由赛道坐标决定，零副作用、不受飞行/拾取/冷却动态状态影响
+function challengePosUnit(key, salt) {
+  let h = (Math.imul((key ^ salt) >>> 0, 0x27d4eb2d) ^ (key >>> 7)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}
 // 位置哈希纯函数：装饰街景专用，不消耗赛道 rngState，菜单停留时长/帧率不影响同种子玩法路线
 function posRand01(salt, posInt) {
   let h = (0x811c9dc5 ^ (G.runSeedBase || 0)) >>> 0;
@@ -1451,12 +1467,26 @@ function spawnAerialPowder() {
   while (G.sprint > 0 && G.nextPowderPos <= G.jetFlightEnd && G.nextPowderPos < G.distance + 135) {
     addMilkPowder(LANE_X[G.powderLane], G.nextPowderPos);
     G.powderStreak++;
-    if (G.powderStreak >= 2 + (sChance(0.45) ? 1 : 0)) {
-      const dirs = G.powderLane === 0 ? [1] : G.powderLane === 2 ? [-1] : [-1, 1];
-      G.powderLane += sPick(dirs);
-      G.powderStreak = 0;
+    if (challengeState.active) {
+      // 同种子挑战局：高空奶粉分布用位置哈希推导，绝不消耗主赛道 rngState（飞不飞都不偏移地面布局）
+      const h1 = Math.sin(G.nextPowderPos * 12.9898 + 78.233) * 43758.5453;
+      const u1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(G.nextPowderPos * 39.3468 + 11.135) * 24634.6345;
+      const u2 = h2 - Math.floor(h2);
+      if (G.powderStreak >= 2 + (u1 < 0.45 ? 1 : 0)) {
+        const dirs = G.powderLane === 0 ? [1] : G.powderLane === 2 ? [-1] : [-1, 1];
+        G.powderLane += dirs[Math.floor(u2 * dirs.length) % dirs.length];
+        G.powderStreak = 0;
+      }
+      G.nextPowderPos += 17.5 + u2 * 5;
+    } else {
+      if (G.powderStreak >= 2 + (sChance(0.45) ? 1 : 0)) {
+        const dirs = G.powderLane === 0 ? [1] : G.powderLane === 2 ? [-1] : [-1, 1];
+        G.powderLane += sPick(dirs);
+        G.powderStreak = 0;
+      }
+      G.nextPowderPos += sRand(17.5, 22.5);
     }
-    G.nextPowderPos += sRand(17.5, 22.5);
   }
 }
 const COIN_SPACING = 4.8;
@@ -1482,6 +1512,11 @@ function pickPowerType(pos) {
   const over = pos >= OVERDRIVE_START;
   // 火箭属于高收益道具（概率上调 +10%：常规 25%，3000m 狂暴后 19%、冷却 560–780m）
   const rocketChance = over ? 0.19 : 0.25;
+  if (challengeState.active) {
+    const key = Math.round(pos * 100) | 0;
+    if (challengePosUnit(key, 0x51f15eed) < rocketChance) return 'sprint';
+    return challengePosUnit(key, 0x2c1b3c6d) < (over ? 0.36 : 0.52) ? 'shield' : 'magnet';
+  }
   if (pos >= G.nextRocketAllowed && G.sprint <= 0 && sChance(rocketChance)) {
     G.nextRocketAllowed = pos + (over ? sRand(560, 780) : sRand(360, 520));
     return 'sprint';
@@ -2267,12 +2302,12 @@ function checkNearMisses() {
 }
 function spawnChalkThrow() {
   const lanes = [0, 1, 2];
-  // Fisher-Yates 用赛道种子随机洗牌，保证可复现且不重复车道
+  // Fisher-Yates 用独立粉笔随机流洗牌（不消耗赛道主 rngState），保证车道不重复
   for (let i = lanes.length - 1; i > 0; i--) {
-    const j = Math.floor(nextSeedRand() * (i + 1));
+    const j = Math.floor(nextChalkRand() * (i + 1));
     const tmp = lanes[i]; lanes[i] = lanes[j]; lanes[j] = tmp;
   }
-  const count = (G.distance >= OVERDRIVE_START + 1500 && sChance(0.38)) ? 2 : 1;
+  const count = (G.distance >= OVERDRIVE_START + 1500 && cChance(0.38)) ? 2 : 1;
   const basePos = G.distance + 46;
   for (let i = 0; i < count; i++) {
     const laneX = LANE_X[lanes[i]];
@@ -2283,7 +2318,7 @@ function spawnChalkThrow() {
     o.chalkStartX = G.px * 0.5 + (G.px >= 0 ? -1.6 : 1.6);
   }
   G.chalkTeacherT = 1.35;
-  G.nextChalkPos = G.distance + sRand(78, 112);
+  G.nextChalkPos = G.distance + cRand(78, 112);
   G.chalkHintUntil = G.t + 3.8;
   AudioSys.tone(1568, 0.14, 'triangle', 0.1, 1046);
   AudioSys.noise(0.18, 0.06, 2600, 0.08);
@@ -2354,7 +2389,7 @@ function tryPassSave() {
   G.chromaPulse = 1; G.shieldImpact = 1; G.shake = 0.28;
   for (const o of G.objects.slice()) {
     if (o.kind === 'obs' && !o.resolved && !TRUCK_TYPES[o.type] && Math.abs(o.trackPos - G.distance) < 8 && Math.abs(o.wx - G.px) < 2.4) {
-      throwObstacle(o);
+      throwObstacle(o, { free: true });
     }
   }
   burst(G.px, G.py + 1, 0, 0xffe478, 36, 11, 1, 0.4, 0.8, 4);
@@ -2589,7 +2624,12 @@ function triggerRocketFlight(fromLoadout = false) {
   const cruiseSpeed = runningSpeed(G.distance) * JETPACK_SPEED_MULT;
   G.nextPowderPos = Math.max(G.nextPowderPos, G.distance + 18);
   G.jetFlightEnd = G.distance + cruiseSpeed * (dur - 0.85);
-  G.nextRocketAllowed = Math.max(G.nextRocketAllowed, G.jetFlightEnd + sRand(280, 420));
+  if (challengeState.active) {
+    const h = Math.sin(G.jetFlightEnd * 7.123 + 3.71) * 15731.743;
+    G.nextRocketAllowed = Math.max(G.nextRocketAllowed, G.jetFlightEnd + 280 + (h - Math.floor(h)) * 140);
+  } else {
+    G.nextRocketAllowed = Math.max(G.nextRocketAllowed, G.jetFlightEnd + sRand(280, 420));
+  }
   G.powderLane = G.lane;
   G.powderStreak = 0;
   G.fovPunch = Math.max(G.fovPunch, 3.8);
@@ -3634,7 +3674,18 @@ function updateHUD() {
 }
 
 /* ---------- 流程 ---------- */
+// 开局/重开/回菜单时彻底关闭所有覆盖弹窗（调官方关闭接口同步内部开关标记，避免弹窗盖在对局上裸跑）
+function closeBlockingOverlaysForRunStart() {
+  try { if (typeof DirectorSys !== 'undefined' && DirectorSys.isModalOpen && DirectorSys.isModalOpen()) { document.getElementById('btn-settings-close')?.click(); document.getElementById('btn-daily-close')?.click(); } } catch (e) {}
+  try { if (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen && ShopSys.isModalOpen()) ShopSys.closeModal(); } catch (e) {}
+  try { if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen && AchievementSys.isModalOpen()) AchievementSys.closeModal(); } catch (e) {}
+  try { if (window.UpdateClient && typeof window.UpdateClient.getState === 'function' && window.UpdateClient.getState()?.panelOpen && window.UpdateClient.closePanel) window.UpdateClient.closePanel(); } catch (e) {}
+  try { if (typeof posterModalOpen !== 'undefined' && posterModalOpen && typeof closePosterModal === 'function') closePosterModal(); } catch (e) {}
+  document.querySelectorAll('#settings-modal, #daily-modal, #shop-modal, #ach-modal, #update-modal, #poster-modal').forEach(m => { if (m) m.classList.add('hidden'); });
+}
+
 function resetGame(keepScenery = false) {
+  closeBlockingOverlaysForRunStart();
   const startDist = DEBUG_START_DIST;
   const preserveScenery = keepScenery && startDist === 0;
   for (const mesh of G.capture?.hiddenMeshes ?? []) mesh.visible = true;
@@ -3691,7 +3742,7 @@ function resetGame(keepScenery = false) {
     ? (challengeState.seed >>> 0)
     : (((Math.random() * 0xffffffff) >>> 0) || 1);
   Object.assign(G, {
-    seed: runSeed, rngState: runSeed,
+    seed: runSeed, rngState: runSeed, chalkRngState: (runSeed ^ 0x9E3779B9) >>> 0,
     jumpBuffer: 0, coyote: COYOTE_TIME, nearMissSlow: 0, nearMissCooldown: 0,
     combo: 0, comboTimer: 0, comboMult: 1, maxCombo: 0, maxComboMult: 1,
     nearMissCount: 0, elbowCount: 0, invuln: 0, chalkTeacherT: 0, passUsed: false, passGlowUntil: 0,
@@ -3709,6 +3760,8 @@ function resetGame(keepScenery = false) {
   if (typeof DirectorSys !== 'undefined') DirectorSys.reset(G.mode, runSeed);
 }
 function applyRunLoadout() {
+  // 同种子挑战局不消耗也不应用本地商店消耗品，保证好友同 seed 初始条件完全一致
+  if (challengeState.active) return;
   if (typeof ShopSys === 'undefined' || typeof ShopSys.consumeRunLoadout !== 'function') return;
   const loadout = ShopSys.consumeRunLoadout();
   if (!loadout) return;
@@ -4013,8 +4066,11 @@ function togglePause(auto = false) {
     AudioSys.stopVoice();
     AudioSys.duckBGM(true);
   } else if (G.state === 'pause') {
+    // 从暂停恢复前同步关闭设置/每日等导演弹窗内部标记，杜绝面板还盖着却在底下恢复裸跑
+    try { if (typeof DirectorSys !== 'undefined' && DirectorSys.isModalOpen && DirectorSys.isModalOpen()) { document.getElementById('btn-settings-close')?.click(); document.getElementById('btn-daily-close')?.click(); } } catch (e) {}
     if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen()) AchievementSys.closeModal();
     if (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen()) ShopSys.closeModal();
+    if (window.UpdateClient && typeof window.UpdateClient.getState === 'function' && window.UpdateClient.getState()?.panelOpen) { try { window.UpdateClient.closePanel(); } catch (e) {} }
     G.state = 'play';
     document.getElementById('pause').classList.add('hidden');
     updateCoach();
@@ -4083,7 +4139,13 @@ window.addEventListener('keydown', e => {
     if (k === 'Escape' && !e.repeat) { e.preventDefault(); ShopSys.handleEscape(); }
     return;
   }
-  if (e.target instanceof HTMLInputElement) return;
+  if (typeof DirectorSys !== 'undefined' && DirectorSys.isModalOpen && DirectorSys.isModalOpen()) {
+    if (k === 'Escape' && !e.repeat) { e.preventDefault(); }
+    return;
+  }
+  if (window.UpdateClient && typeof window.UpdateClient.getState === 'function' && window.UpdateClient.getState()?.panelOpen) return;
+  const tagName = e.target && e.target.tagName;
+  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT' || (e.target && e.target.isContentEditable)) return;
   const confirm = k === 'Enter' || k === ' ';
   if (confirm && G.state !== 'play' && e.target instanceof HTMLButtonElement) return;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
@@ -4237,7 +4299,7 @@ window.addEventListener('naiwa-app-state', e => {
 window.__naiwaNativeBack = function __naiwaNativeBack() {
   try {
     const sendEsc = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-    if (window.UpdateClient && window.UpdateClient.getState && window.UpdateClient.getState().panelOpen) {
+    if (window.UpdateClient && typeof window.UpdateClient.getState === 'function' && window.UpdateClient.getState()?.panelOpen) {
       if (typeof window.UpdateClient.closePanel === 'function') window.UpdateClient.closePanel();
       else sendEsc();
       return 'handled';
@@ -4684,7 +4746,7 @@ let artLoadScheduled = false;
 function loop(now) {
   requestAnimationFrame(loop);
   // 切后台/失焦窗口/上下文丢失：直接挂起所有逻辑与渲染，恢复时重置帧间隔与自动画质基线
-  if (document.hidden || contextLost || !windowFocused) { lastTime = now; capNextDue = 0; return; }
+  if (document.hidden || contextLost || !windowFocused || nativeBgSuspended) { lastTime = now; capNextDue = 0; return; }
   const rawDeltaMs = now - lastTime;
   // 相位网格限帧（省电30 / 标准60）：对齐理想 fps 网格时刻并在非 60 整数倍刷新率（75/90/100Hz）下自动交替跳 1/2 帧，
   // 平均帧率真正贴近 60（旧阈值法在 90Hz 屏幕会掉到 45 FPS、75Hz 掉到 37.5 FPS）；
@@ -4854,7 +4916,12 @@ function pollGamepad() {
   const ax = (gp.axes && gp.axes.length) ? gp.axes[0] : 0;
   const B = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
   const dL = B(14), dR = B(15);
-  const canAct = G.state === 'play' && typeof DirectorSys !== 'undefined' && !DirectorSys.isModalOpen() && !DirectorSys.isDraftOpen();
+  const anyOverlayModal = (typeof DirectorSys !== 'undefined' && (DirectorSys.isModalOpen() || DirectorSys.isDraftOpen()))
+    || (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen && AchievementSys.isModalOpen())
+    || (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen && ShopSys.isModalOpen())
+    || (typeof posterModalOpen !== 'undefined' && posterModalOpen)
+    || !!(window.UpdateClient && typeof window.UpdateClient.getState === 'function' && window.UpdateClient.getState()?.panelOpen);
+  const canAct = G.state === 'play' && !anyOverlayModal;
   const lDown = ax < -0.5 || dL, rDown = ax > 0.5 || dR;
   if (lDown) { if (!gpLatchL) { gpLatchL = true; if (canAct) moveLane(-1); } } else if (ax > -0.25 && !dL) gpLatchL = false;
   if (rDown) { if (!gpLatchR) { gpLatchR = true; if (canAct) moveLane(1); } } else if (ax < 0.25 && !dR) gpLatchR = false;
@@ -4864,7 +4931,7 @@ function pollGamepad() {
   edge(2, () => DirectorSys.tryActivateSkill());
   edge(5, () => DirectorSys.tryActivateSkill());
   const startNow = B(9);
-  if (startNow && !gpPrevBtn[9]) { if (G.state === 'play' || G.state === 'pause') togglePause(); }
+  if (startNow && !gpPrevBtn[9]) { if (!anyOverlayModal && (G.state === 'play' || G.state === 'pause')) togglePause(); }
   gpPrevBtn[9] = startNow;
 }
 
@@ -4885,7 +4952,7 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.0',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.2',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
   flushSave: flushAllSaves,
 };

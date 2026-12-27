@@ -761,21 +761,42 @@ const AchievementSys = (() => {
   let data = loadState();
   let dirty = false;
   let saveTimer = null;
+  let saveSuppress = false;
 
   function saveNow() {
-    dirty = false;
-    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-    safeStorage.set(STORAGE_KEY, JSON.stringify({
+    if (saveSuppress) return false;
+    const ok = safeStorage.set(STORAGE_KEY, JSON.stringify({
       version: STORAGE_VERSION,
       unlocked: data.unlocked,
       stats: data.stats,
     }));
+    if (ok) {
+      dirty = false;
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      return true;
+    }
+    // 写盘失败保留 dirty 并退避重试，避免之后 flush/pagehide 跳过补写造成进度丢档
+    dirty = true;
+    if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; if (!saveSuppress && dirty) saveNow(); }, 2000);
+    return false;
   }
 
-  function flushSave() { if (dirty || saveTimer) saveNow(); }
+  function flushSave() { if (!saveSuppress && (dirty || saveTimer)) saveNow(); }
+
+  // 外部导入/撤销覆盖 localStorage 前调用：阻断旧内存延迟写盘与 pagehide 回写
+  function prepareForExternalReplace() {
+    saveSuppress = true;
+    dirty = false;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  }
+  function setSaveSuppressed(flag) {
+    saveSuppress = !!flag;
+    if (!saveSuppress && dirty) scheduleSave(false);
+  }
 
   // 所有局内写盘一律延迟至空闲回调或异步宏任务，避免同步 localStorage IPC 阻塞 WebGL 渲染帧
   function scheduleSave(soon = false) {
+    if (saveSuppress) return;
     dirty = true;
     if (typeof window === 'undefined') { saveNow(); return; }
     if (saveTimer) {
@@ -1862,6 +1883,8 @@ const AchievementSys = (() => {
     isDetailOpen,
     handleEscape,
     flushSave,
+    prepareForExternalReplace,
+    setSaveSuppressed,
     getRank,
     resetAll,
     syncEntryBadges,

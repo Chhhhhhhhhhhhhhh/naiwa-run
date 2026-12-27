@@ -66,7 +66,7 @@ function parseSingleRange(rangeHeader, size) {
   return { start, end };
 }
 
-async function startStaticServer({ rootDir } = {}) {
+async function startStaticServer({ rootDir, port: preferredListenPort } = {}) {
   if (!rootDir || typeof rootDir !== 'string') {
     throw new Error('startStaticServer requires rootDir');
   }
@@ -241,7 +241,8 @@ async function startStaticServer({ rootDir } = {}) {
   return new Promise((resolve, reject) => {
     const onStartupError = (err) => reject(err);
     server.once('error', onStartupError);
-    server.listen(0, '127.0.0.1', () => {
+    const preferredPort = Number.isInteger(preferredListenPort) && preferredListenPort >= 1024 && preferredListenPort <= 65535 ? preferredListenPort : 0;
+    server.listen(preferredPort, '127.0.0.1', () => {
       server.removeListener('error', onStartupError);
       // Never let an unexpected post-listen server error crash the main process.
       server.on('error', () => {});

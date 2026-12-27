@@ -339,6 +339,25 @@ async function main() {
   const patchModulePath = path.join(repoRoot, 'mobile-plugin/sync-android-patches.mjs');
   assert.ok(fs.existsSync(patchModulePath), 'mobile-plugin/sync-android-patches.mjs must exist');
   assert.ok(fs.existsSync(path.join(repoRoot, 'mobile-plugin/java/NaiwaNativePlugin.java')), 'plugin Java source must exist');
+  // v1.8.2 原生更新稳定性硬契约：两份 Java 必须逐字节一致且包含防后台安装拦截/防多实例并发写/416自愈/权限页失败可见等修复
+  const pluginJava = fs.readFileSync(path.join(repoRoot, 'mobile-plugin/java/NaiwaNativePlugin.java'), 'utf8');
+  const androidJavaPath = path.join(repoRoot, 'android/app/src/main/java/com/naiwa/run/NaiwaNativePlugin.java');
+  if (fs.existsSync(androidJavaPath)) {
+    assert.equal(sha256File(path.join(repoRoot, 'mobile-plugin/java/NaiwaNativePlugin.java')), sha256File(androidJavaPath), 'mobile-plugin Java and android Java must stay byte-identical');
+  }
+  for (const needle of [
+    'GLOBAL_PART_FILE_LOCK',
+    'executor.shutdownNow()',
+    'RangeNotSatisfiedException',
+    'isValidContentRangeStart(cr, existing)',
+    'start == expectedStart',
+    'installDeferredUntilForeground',
+    'if (!activityForeground)',
+    'private boolean launchUnknownSourcesSettings()',
+    'if (code == 416)',
+  ]) {
+    assert.ok(pluginJava.includes(needle), `plugin Java missing v1.8.2 safeguard: ${needle}`);
+  }
   assert.ok(fs.existsSync(path.join(repoRoot, 'mobile-plugin/file_paths.xml')), 'file_paths.xml must exist');
 
   const mod = await import(pathToFileURL(patchModulePath).href);
