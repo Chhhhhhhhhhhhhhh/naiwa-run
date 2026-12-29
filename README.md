@@ -4,13 +4,14 @@
 
 **放学别走，装上就跑。** 一款免费的三端 3D 热梗跑酷：躲障碍、跳货车、甩开豆包老师，一路狂奔到天黑。
 
-[![版本](https://img.shields.io/badge/版本-v1.9.1-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
+[![版本](https://img.shields.io/badge/版本-v1.9.2-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
 [![网页试玩](https://img.shields.io/badge/🚀_立即开跑-浏览器在线玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官网下载-Windows_·_Android-ff6b4a?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 
-<img src="screenshots/02-gameplay.png" alt="奶娃快跑实机画面" width="720">
+<img src="screenshots/13-director-parcel.png" alt="导演狂欢 · 快递爆仓" width="352">
+<img src="screenshots/14-director-lowgrav.png" alt="导演狂欢 · 晚风低重力" width="352">
 
-[在线试玩](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/) · [官方网站](https://waitaoxiao985.github.io/naiwa-run-official/) · [下载安装包](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest) · [全部截图](docs/SCREENSHOTS.md)
+最新实机画面 · [在线试玩](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/) · [官方网站](https://waitaoxiao985.github.io/naiwa-run-official/) · [下载安装包](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest) · [全部截图](docs/SCREENSHOTS.md)
 
 </div>
 
@@ -33,7 +34,7 @@
 - **🎬 导演狂欢**：6 种随机街道异变、三选一「梗祝福」组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；也可切回经典狂奔。
 - **🔥 连击心流**：连击倍率、奶瓶雨奖励走廊、3000 米老师扔粉笔、一键战绩海报与同种子好友挑战。
 - **🧴 养成与收集**：奶瓶商店、3D 试衣间、60 项热梗成就与 10 阶段位，存档支持跨端备份迁移。
-- **⚡ 三端流畅**：四档画质 / 三档帧率、离线量化 GLB 与实例化合批；网页、Windows、Android 均支持自动更新，网页版绝不未经点击跳页。
+- **⚡ 三端流畅**：启动提速 30%、弱机秒级自动降档，四档画质 / 三档帧率、离线量化 GLB 与实例化合批；网页、Windows、Android 均支持自动更新，网页版绝不未经点击跳页。
 
 ## 下载
 
