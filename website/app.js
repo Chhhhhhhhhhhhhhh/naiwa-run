@@ -450,6 +450,7 @@
 
   function buildReleaseArticle(item) {
     var article = makeEl('article', 'release-card');
+    article.setAttribute('data-reveal', 'release');
 
     var head = makeEl('div', 'release-head');
     head.append(makeEl('span', 'release-tag', item.tag));
@@ -524,6 +525,7 @@
         var nodes = [];
         for (var k = 0; k < top.length; k++) nodes.push(buildReleaseArticle(top[k]));
         listEl.replaceChildren.apply(listEl, nodes);
+        try { window.dispatchEvent(new CustomEvent('naiwa-site-releases-updated')); } catch (e) {}
       }
       if (statusEl) statusEl.textContent = '已同步实时发布日志 · 标签页可见时每 90 秒刷新';
     }).catch(function () {

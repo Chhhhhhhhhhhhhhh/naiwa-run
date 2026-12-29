@@ -26,10 +26,21 @@
 
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="preload" href="./assets/fonts/zcool-kuaile.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=1.9.1">
-  <script src="./app.js?v=1.9.1" defer></script>
+  <link rel="stylesheet" href="./style.css?v=1.9.1-motion">
 </head>
 <body id="top">
+  <div class="scroll-progress" aria-hidden="true"><span id="scroll-progress-bar"></span></div>
+  <div class="cine-grain" aria-hidden="true"></div>
+  <div class="cine-vignette" aria-hidden="true"></div>
+
+  <aside class="chapter-rail" aria-hidden="true">
+    <span class="chapter-item is-active" data-chapter-dot="hero"><i>01</i>开场</span>
+    <span class="chapter-item" data-chapter-dot="shots"><i>02</i>画面</span>
+    <span class="chapter-item" data-chapter-dot="download"><i>03</i>下载</span>
+    <span class="chapter-item" data-chapter-dot="updates"><i>04</i>更新</span>
+    <span class="chapter-item" data-chapter-dot="faq"><i>05</i>问答</span>
+  </aside>
+
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#top" aria-label="奶娃快跑官网首页">
@@ -52,7 +63,8 @@
   </header>
 
   <main id="main">
-    <section class="hero" aria-labelledby="hero-title">
+    <section class="hero" id="hero" data-chapter="hero" aria-labelledby="hero-title">
+      <div class="hero-aura" aria-hidden="true"></div>
       <div class="wrap hero-grid">
         <div class="hero-copy">
           <p class="eyebrow">3D 热梗跑酷 · 网页 / Windows / Android</p>
@@ -65,57 +77,69 @@
           </div>
           <p id="ua-hint" class="ua-hint">支持 Windows 10/11 64 位与 Android 8.0+，也可网页直接玩</p>
         </div>
-        <figure class="hero-shot">
-          <img id="hero-shot-img" src="./assets/shots/director-hero.webp" alt="奶娃快跑导演狂欢版实机画面：奶娃在街道异变中奔跑" width="1280" height="720" decoding="async">
+        <figure class="hero-shot" data-hero-shot>
+          <div class="hero-shot-frame">
+            <img id="hero-shot-img" src="./assets/shots/director-hero.webp" alt="奶娃快跑导演狂欢版实机画面：奶娃在街道异变中奔跑" width="1280" height="800" decoding="async">
+          </div>
           <figcaption id="hero-shot-caption">导演狂欢版实机 · 街道异变与追逐</figcaption>
         </figure>
       </div>
+      <div class="hero-scroll-cue" aria-hidden="true"><span></span>向下滚动 · 好戏开场</div>
     </section>
 
     <section class="strip" aria-label="玩法亮点">
       <div class="wrap strip-grid">
-        <div class="strip-item"><span aria-hidden="true">🎬</span><div><strong>6 种街道异变</strong><small>快递爆仓、晚风低重力、查岗老师…</small></div></div>
-        <div class="strip-item"><span aria-hidden="true">🎁</span><div><strong>祝福三选一</strong><small>12 种祝福与组合进化，每局不同</small></div></div>
-        <div class="strip-item"><span aria-hidden="true">⚡</span><div><strong>3 种主动技能</strong><small>冲击波、时间扭曲、护奶金光</small></div></div>
-        <div class="strip-item"><span aria-hidden="true">🏆</span><div><strong>最佳影子竞速</strong><small>和上一局的自己同屏比快</small></div></div>
+        <div class="strip-item" data-reveal="strip"><span aria-hidden="true">🎬</span><div><strong>6 种街道异变</strong><small>快递爆仓、晚风低重力、查岗老师…</small></div></div>
+        <div class="strip-item" data-reveal="strip"><span aria-hidden="true">🎁</span><div><strong>祝福三选一</strong><small>12 种祝福与组合进化，每局不同</small></div></div>
+        <div class="strip-item" data-reveal="strip"><span aria-hidden="true">⚡</span><div><strong>3 种主动技能</strong><small>冲击波、时间扭曲、护奶金光</small></div></div>
+        <div class="strip-item" data-reveal="strip"><span aria-hidden="true">🏆</span><div><strong>最佳影子竞速</strong><small>和上一局的自己同屏比快</small></div></div>
       </div>
     </section>
 
-    <section id="shots" class="section">
+    <section id="shots" class="section section-cinema" data-chapter="shots" aria-labelledby="shots-title">
       <div class="wrap">
-        <div class="section-head">
-          <h2>实机画面</h2>
-          <p>不用装也能先看：3D 街景、热梗障碍与导演事件。</p>
+        <div class="section-head section-head-cinema">
+          <p class="section-kicker" data-reveal>REEL 01 · 实机画面</p>
+          <h2 id="shots-title">实机画面</h2>
+          <p data-reveal>不用装也能先看：3D 街景、热梗障碍与导演事件。</p>
         </div>
-        <div class="shots-grid">
-          <figure>
-            <img src="./assets/shots/event-parcel.webp" alt="快递爆仓事件实机截图" width="1280" height="720" decoding="async">
-            <figcaption>📦 快递爆仓</figcaption>
+      </div>
+      <div class="film-wrap" id="film-wrap">
+        <div class="film-track" id="film-track">
+          <figure class="film-frame" data-frame="01">
+            <div class="film-img"><img src="./assets/shots/event-parcel.webp" alt="快递爆仓事件实机截图" width="1280" height="800" decoding="async"></div>
+            <figcaption><span class="frame-no">01</span><div><strong>快递爆仓</strong><small>街道异变 · 包裹雨与软箱</small></div></figcaption>
           </figure>
-          <figure>
-            <img src="./assets/shots/event-lowgrav.webp" alt="晚风低重力事件实机截图" width="1280" height="720" decoding="async">
-            <figcaption>🪐 晚风低重力</figcaption>
+          <figure class="film-frame" data-frame="02">
+            <div class="film-img"><img src="./assets/shots/event-lowgrav.webp" alt="晚风低重力事件实机截图" width="1280" height="800" decoding="async"></div>
+            <figcaption><span class="frame-no">02</span><div><strong>晚风低重力</strong><small>街道异变 · 跳得更高更远</small></div></figcaption>
           </figure>
-          <figure>
-            <img src="./assets/shots/event-quiz.webp" alt="查岗老师事件实机截图" width="1280" height="720" decoding="async">
-            <figcaption>🙋 查岗老师</figcaption>
+          <figure class="film-frame" data-frame="03">
+            <div class="film-img"><img src="./assets/shots/event-quiz.webp" alt="查岗老师事件实机截图" width="1280" height="800" decoding="async"></div>
+            <figcaption><span class="frame-no">03</span><div><strong>查岗老师</strong><small>街道异变 · 做对动作拿奖励</small></div></figcaption>
           </figure>
         </div>
       </div>
+      <div class="wrap film-hud">
+        <span class="film-index" id="film-index">01 / 03</span>
+        <span class="film-bar"><span id="film-progress"></span></span>
+        <span class="film-hint">向下滚动 · 胶片推进</span>
+      </div>
     </section>
 
-    <section id="download" class="section section-alt">
+    <section id="download" class="section section-alt" data-chapter="download" aria-labelledby="download-title">
       <div class="wrap">
         <div class="section-head">
-          <h2>下载游戏</h2>
-          <p id="release-status-line">正在读取最新版本信息…</p>
+          <p class="section-kicker" data-reveal>REEL 02 · 下载</p>
+          <h2 id="download-title">下载游戏</h2>
+          <p id="release-status-line" data-reveal>正在读取最新版本信息…</p>
         </div>
-        <div class="dl-status">
+        <div class="dl-status" data-reveal="strip">
           <span id="source-pill" class="source-pill is-page"><span class="version-dot" aria-hidden="true"></span><span id="source-pill-text">发布页</span></span>
           <span class="dl-hint">安装包与 SHA-256 来自 GitHub Releases，网页版免安装。</span>
         </div>
         <div class="dl-grid">
-          <article id="card-windows" class="dl-card">
+          <article id="card-windows" class="dl-card" data-reveal="card">
             <div class="dl-card-head">
               <span class="dl-icon" aria-hidden="true">🪟</span>
               <div>
@@ -128,7 +152,7 @@
             <p class="dl-sha" data-sha-row="windows" hidden>SHA-256 <code data-sha-prefix="windows"></code> <button type="button" class="copy-btn" data-sha-copy="windows">复制</button></p>
             <p class="dl-note" data-sha-note="windows">安装包哈希将在实时更新清单生效后显示。</p>
           </article>
-          <article id="card-android" class="dl-card">
+          <article id="card-android" class="dl-card" data-reveal="card">
             <div class="dl-card-head">
               <span class="dl-icon" aria-hidden="true">🤖</span>
               <div>
@@ -141,7 +165,7 @@
             <p class="dl-sha" data-sha-row="android" hidden>SHA-256 <code data-sha-prefix="android"></code> <button type="button" class="copy-btn" data-sha-copy="android">复制</button></p>
             <p class="dl-note" data-sha-note="android">安装包哈希将在实时更新清单生效后显示。</p>
           </article>
-          <article class="dl-card dl-card-web">
+          <article class="dl-card dl-card-web" data-reveal="card">
             <div class="dl-card-head">
               <span class="dl-icon" aria-hidden="true">🌐</span>
               <div>
@@ -154,64 +178,53 @@
             <p class="dl-note">iPhone / iPad 推荐直接使用网页版，支持添加到主屏幕。</p>
           </article>
         </div>
-        <p class="dl-footnote">安装包直链来自 <a href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>；如按钮暂未同步，可在发布页手动下载最新版本。</p>
+        <p class="dl-footnote" data-reveal>安装包直链来自 <a href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>；如按钮暂未同步，可在发布页手动下载最新版本。</p>
       </div>
     </section>
 
-    <section id="updates" class="section">
+    <section id="updates" class="section" data-chapter="updates" aria-labelledby="updates-title">
       <div class="wrap">
         <div class="section-head">
-          <h2>更新记录</h2>
-          <p>最近更新 <time id="release-date" datetime="2026-12-29">2026-12-29</time> · 当前版本 <span data-ver-target>v1.9.1</span></p>
+          <p class="section-kicker" data-reveal>REEL 03 · 更新记录</p>
+          <h2 id="updates-title">更新记录</h2>
+          <p data-reveal>最近更新 <time id="release-date" datetime="2026-12-29">2026-12-29</time> · 当前版本 <span data-ver-target>v1.9.1</span></p>
         </div>
-        <div id="release-list" class="release-list">
-          <article class="release-card">
-            <div class="release-head"><span class="release-tag">v1.9.1</span><time class="release-date" datetime="2026-12-29">2026-12-29</time></div>
-            <h3 class="release-title">奶娃快跑 v1.9.1 · 官网精简改版</h3>
-            <ul class="release-notes">
-              <li>官网改为更简洁的单页下载站：一屏看懂玩法、下载与更新记录。</li>
-              <li>自托管站酷快乐体，移除外部字体依赖，国内访问更稳。</li>
-            </ul>
-            <a class="release-link" href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.1" target="_blank" rel="noopener noreferrer">查看完整发布说明 ↗</a>
-          </article>
-          <article class="release-card">
-            <div class="release-head"><span class="release-tag">v1.9.0</span><time class="release-date" datetime="2026-12-29">2026-12-29</time></div>
-            <h3 class="release-title">奶娃快跑 v1.9.0 · 全链路性能强化版</h3>
-            <ul class="release-notes">
-              <li>弹窗 / 暂停零渲染休眠，街景与建筑实例化合批，Draw Call 大幅下降。</li>
-              <li>GLB 首屏提前预取、角色模型量化、自托管字体与配音延后加载。</li>
-            </ul>
-            <a class="release-link" href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.0" target="_blank" rel="noopener noreferrer">查看完整发布说明 ↗</a>
-          </article>
-          <article class="release-card">
-            <div class="release-head"><span class="release-tag">v1.8.0</span><time class="release-date" datetime="2026-12-27">2026-12-27</time></div>
-            <h3 class="release-title">奶娃快跑 v1.8.0 · 流畅度与全平台性能大版本</h3>
-            <ul class="release-notes">
-              <li>四档画质、三档帧率、奶瓶实例化与离线量化 GLB。</li>
-              <li>按材质隔离真预热、Android 返回键与断点续传、网页更新不自动跳页。</li>
-            </ul>
-            <a class="release-link" href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.8.0" target="_blank" rel="noopener noreferrer">查看完整发布说明 ↗</a>
-          </article>
+        <div class="release-wrap">
+          <span class="timeline-line" aria-hidden="true"></span>
+          <div id="release-list" class="release-list">
+            <article class="release-card" data-reveal="release">
+              <div class="release-head"><span class="release-tag">v1.9.1</span><time class="release-date" datetime="2026-12-29">2026-12-29</time></div>
+              <article class="release-card" data-reveal="release">
+              <div class="release-head"><span class="release-tag">v1.9.0</span><time class="release-date" datetime="2026-12-29">2026-12-29</time></div>
+              <h3 class="release-title">奶娃快跑 v1.9.0 · 全链路性能强化版</h3>
+              <ul class="release-notes">
+                <li>弹窗 / 暂停零渲染休眠，街景与建筑实例化合批，Draw Call 大幅下降。</li>
+                <li>GLB 首屏提前预取、角色模型量化、自托管字体与配音延后加载。</li>
+              </ul>
+              <a class="release-link" href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.0" target="_blank" rel="noopener noreferrer">查看完整发布说明 ↗</a>
+            </article>
+          </div>
         </div>
         <p id="release-feed-status" class="feed-status">正在读取最新发布记录…</p>
       </div>
     </section>
 
-    <section id="faq" class="section section-alt">
+    <section id="faq" class="section section-alt" data-chapter="faq" aria-labelledby="faq-title">
       <div class="wrap narrow">
         <div class="section-head">
-          <h2>常见问题</h2>
+          <p class="section-kicker" data-reveal>REEL 04 · 常见问题</p>
+          <h2 id="faq-title">常见问题</h2>
         </div>
         <div class="faq-list">
-          <details>
+          <details data-reveal="faq">
             <summary>电脑 / 手机配置要求？</summary>
             <p>Windows 10 / 11 64 位；Android 8.0 及以上；网页版支持现代 Chrome、Edge、Safari、Firefox。内置四档画质与自动降质，低端机也能流畅跑。</p>
           </details>
-          <details>
+          <details data-reveal="faq">
             <summary>安装包怎么更新？</summary>
             <p>桌面端与安卓端内置更新检查，启动后可一键更新；网页版打开即是最新版本，无需重新下载。历史版本可在 <a href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> 查看。</p>
           </details>
-          <details>
+          <details data-reveal="faq">
             <summary>存档会丢吗？</summary>
             <p>存档保存在本机浏览器 / 应用数据中，支持导出存档码迁移与撤销；桌面端固定本地端口，重启不丢档。</p>
           </details>
@@ -222,17 +235,23 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div class="footer-brand">
+      <div class="footer-brand" data-reveal="footer">
         <img src="./assets/icon.svg" alt="" width="32" height="32" aria-hidden="true">
         <strong>奶娃快跑 · 官方下载页</strong>
       </div>
-      <nav class="footer-links" aria-label="相关链接">
+      <nav class="footer-links" aria-label="相关链接" data-reveal="footer">
         <a href="https://chhhhhhhhhhhhhhh.github.io/naiwa-run/" target="_blank" rel="noopener noreferrer">在线试玩 ↗</a>
         <a href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
         <a href="https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a>
       </nav>
-      <p class="footer-copy">© 2026 奶娃快跑 · 游戏代码与美术素材版权归原作者所有，转载或二次分发请注明出处；three.js（MIT）、Electron / Capacitor 等第三方组件遵循各自开源许可。</p>
+      <p class="footer-copy" data-reveal="footer">© 2026 奶娃快跑 · 游戏代码与美术素材版权归原作者所有，转载或二次分发请注明出处；three.js（MIT）、Electron / Capacitor 等第三方组件遵循各自开源许可。</p>
     </div>
   </footer>
+
+  <script src="./vendor/gsap.min.js" defer></script>
+  <script src="./vendor/ScrollTrigger.min.js" defer></script>
+  <script src="./vendor/lenis.min.js" defer></script>
+  <script src="./app.js?v=1.9.1-motion" defer></script>
+  <script src="./motion.js?v=1.9.1-motion" defer></script>
 </body>
 </html>

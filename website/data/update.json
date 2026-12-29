@@ -1,33 +1,36 @@
 {
   "schema": 1,
-  "sample": true,
-  "version": "1.7.0",
-  "versionCode": 1007000,
-  "tag": "v1.7.0",
-  "publishedAt": "2026-12-26T12:00:00.000Z",
+  "version": "1.9.1",
+  "versionCode": 1009001,
+  "tag": "v1.9.1",
+  "publishedAt": "2026-12-29T10:25:20.524Z",
   "minSupportedVersion": "1.0.0",
   "notes": [
-    "导演狂欢版：6 种街道异变、12 种祝福三选一与组合进化",
-    "3 主动梗技能、个人最佳影子竞速、每日导演单",
-    "经典模式与 ?seed 同种子挑战链接 100% 保留"
+    "游戏本体玩法与数值零改动，本次只把官网从「信息很满的活动长页」收敛成「一屏看懂、两步下载」的单页下载站。",
+    "结构更简单：11 个大区块 → 6 个：首屏（标题 + 实机图 + Windows / Android / 网页三按钮）→ 4 条玩法亮点 → 3 张实机画面 → 下载卡片 → 最近 3 条更新记录 → 3 条常见问题。",
+    "更短更轻：桌面整页高度 8594 → 3206px（-63%），手机 16228 → 4956px（-69%）；index.html 52.5KB → 约 13KB，style.css 40.7KB → 约 10KB。",
+    "移除杂乱模块：二维码卡片、镜头轮播 Tab、技能长列表、时间线、里程碑墙、移动端抽屉导航、多列大页脚全部拿掉。",
+    "保留全部实时能力：双通道读取 update.json / releases.json，实时更新版本胶囊、下载按钮、安装包大小与 SHA-256 校验/复制；下载链接仍只指向 GitHub Releases 固定直链。",
+    "自托管字体：官网也改用 137KB 的 ZCOOL KuaiLe woff2 子集 + OFL 许可，移除 Google Fonts 外链，国内访问更稳。",
+    "website/tests/site-smoke.mjs 7 项全部通过（本地引用、OG/SEO、简洁结构约束、下载直链、app.js 安全 DOM 契约、数据 schema、字体许可）。",
+    "npm test 115 项全过；node scripts/sync-version.mjs --tag v1.9.1 --check 通过。"
   ],
-  "notesHtmlSafeText": "导演狂欢版：6 种街道异变、12 种祝福三选一与组合进化；3 主动梗技能、个人最佳影子竞速、每日导演单；经典模式与 ?seed 同种子挑战链接 100% 保留。",
-  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.7.0",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.1",
   "web": {
-    "version": "1.7.0",
+    "version": "1.9.1",
     "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
   },
   "windows": {
     "fileName": "NaiwaRun-Setup.exe",
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun-Setup.exe",
-    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "size": 98765432
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun-Setup.exe",
+    "sha256": "751ead952a530f46bf08ac5e966b8e3945038462db8ece3d09b527af49b2d647",
+    "size": 124041131
   },
   "android": {
     "fileName": "NaiwaRun.apk",
-    "versionCode": 1007000,
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun.apk",
-    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-    "size": 23456789
+    "versionCode": 1009001,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun.apk",
+    "sha256": "71022b3a922b707abf7527f3e3b9692ddd31b594a2c5c58604e131ab20d39d80",
+    "size": 6697609
   }
 }

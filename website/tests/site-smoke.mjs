@@ -14,7 +14,13 @@ const REQUIRED_FILES = [
   'index.html',
   'style.css',
   'app.js',
+  'motion.js',
   '404.html',
+  'vendor/gsap.min.js',
+  'vendor/ScrollTrigger.min.js',
+  'vendor/lenis.min.js',
+  'vendor/GSAP-LICENSE.txt',
+  'vendor/LENIS-LICENSE.txt',
   'data/update.json',
   'data/releases.json',
   'data/site-meta.json',
@@ -113,7 +119,7 @@ test('index.html head metadata, canonical and OG tags are exact', () => {
 
   const css = links.find((t) => getAttr(t, 'href') && getAttr(t, 'href').startsWith('./style.css'));
   assert.ok(css, 'local style.css link missing');
-  assert.match(getAttr(css, 'href'), /^\.\/style\.css\?v=\d+\.\d+\.\d+$/);
+  assert.match(getAttr(css, 'href'), /^\.\/style\.css\?v=[\w.-]+$/);
 
   const icon = links.find((t) => getAttr(t, 'rel') && getAttr(t, 'rel').includes('icon'));
   assert.ok(icon, 'icon link missing');
@@ -125,9 +131,16 @@ test('index.html head metadata, canonical and OG tags are exact', () => {
   assert.ok(!links.some((t) => (getAttr(t, 'href') || '').includes('fonts.googleapis.com')), 'Google Fonts link must be removed');
 
   const scripts = findTags(html, 'script');
-  const appScript = scripts.find((t) => /^\.\/app\.js\?v=\d+\.\d+\.\d+$/.test(getAttr(t, 'src') || ''));
+  const appScript = scripts.find((t) => /^\.\/app\.js\?v=[\w.-]+$/.test(getAttr(t, 'src') || ''));
   assert.ok(appScript, 'versioned ./app.js script missing');
   assert.ok(/\bdefer\b/.test(appScript), 'app.js script must have defer');
+  const motionScript = scripts.find((t) => /^\.\/motion\.js\?v=[\w.-]+$/.test(getAttr(t, 'src') || ''));
+  assert.ok(motionScript, 'versioned ./motion.js script missing');
+  assert.ok(/\bdefer\b/.test(motionScript), 'motion.js script must have defer');
+  const srcs = scripts.map((t) => getAttr(t, 'src') || '');
+  const order = ['gsap.min.js', 'ScrollTrigger.min.js', 'lenis.min.js', 'app.js', 'motion.js'].map((name) => srcs.findIndex((s) => s.includes(name)));
+  assert.ok(order.every((i) => i >= 0), `missing vendor scripts: ${JSON.stringify(srcs)}`);
+  assert.deepEqual(order.slice().sort((a, b) => a - b), order, 'motion scripts must load in gsap → ScrollTrigger → lenis → app → motion order');
 
   assert.ok(!/\son[a-z]+\s*=/i.test(html), 'inline on* event attributes are forbidden');
 });
@@ -150,6 +163,11 @@ test('simplified single-page structure keeps only core sections', () => {
   }
 
   assert.ok(html.includes(`href="${ONLINE_PLAY_URL}"`), 'online play URL missing');
+  for (const id of ['scroll-progress-bar', 'film-track', 'film-index', 'film-progress']) {
+    assert.ok(ids.has(id), `Missing motion id="${id}"`);
+  }
+  assert.ok(html.includes('data-reveal'), 'scroll reveal attributes missing');
+  assert.ok(html.includes('data-chapter-dot="shots"'), 'chapter rail missing');
   assert.equal((html.match(/<section\b/gi) || []).length, 6, 'site should stay a simple 6-section page');
   assert.equal((html.match(/<details\b/gi) || []).length, 3, 'FAQ should stay at 3 concise entries');
   assert.ok(!html.includes('qr-site.svg'), 'QR card should stay removed in simplified layout');
@@ -159,8 +177,8 @@ test('simplified single-page structure keeps only core sections', () => {
 
   const htmlKb = Buffer.byteLength(html, 'utf8') / 1024;
   const cssKb = Buffer.byteLength(css, 'utf8') / 1024;
-  assert.ok(htmlKb < 24, `index.html should stay lean (<24KB), got ${htmlKb.toFixed(1)}KB`);
-  assert.ok(cssKb < 20, `style.css should stay lean (<20KB), got ${cssKb.toFixed(1)}KB`);
+  assert.ok(htmlKb < 32, `index.html should stay lean (<32KB), got ${htmlKb.toFixed(1)}KB`);
+  assert.ok(cssKb < 26, `style.css should stay lean (<26KB), got ${cssKb.toFixed(1)}KB`);
   assert.ok(css.includes('url("./assets/fonts/zcool-kuaile.woff2")'), 'self-hosted @font-face missing');
   assert.ok(!/fonts\.(googleapis|gstatic)\.com/.test(css), 'style.css must not reference Google Fonts');
 });
@@ -204,12 +222,36 @@ test('app.js uses safe DOM APIs, dual channels and strict URL binding', () => {
   assert.ok(appJs.includes('1000000') || appJs.includes('1_000_000'), 'size > 1_000_000 check missing');
   assert.ok(appJs.includes('textContent') && appJs.includes('createElement'), 'safe DOM builders expected');
   assert.ok(appJs.includes('离线 · 点按钮前往发布页下载'), 'offline fallback status message missing');
+  assert.ok(appJs.includes('naiwa-site-releases-updated'), 'app.js must notify motion layer after release list render');
+});
+
+test('cinematic scroll motion layer is vendored locally and accessible', () => {
+  const html = readSite('index.html');
+  const css = readSite('style.css');
+  const motionJs = readSite('motion.js');
+  assert.ok(motionJs.includes("matchMedia('(prefers-reduced-motion: reduce)')"), 'reduced-motion guard missing');
+  assert.ok(motionJs.includes('gsap.registerPlugin(ScrollTrigger)'), 'ScrollTrigger registration missing');
+  assert.ok(motionJs.includes('new window.Lenis'), 'Lenis smooth scroll init missing');
+  assert.ok(motionJs.includes('containerAnimation: tween'), 'pinned horizontal film strip missing');
+  assert.ok(motionJs.includes('splitChars'), 'kinetic headline split missing');
+  assert.ok(motionJs.includes('naiwa-site-releases-updated'), 'dynamic release reveal listener missing');
+  assert.ok(motionJs.includes('motion-ready') && motionJs.includes("classList.remove('motion-ready')"), 'motion fallback cleanup missing');
+  assert.ok(css.includes('.motion-ready [data-reveal]:not(.is-revealed)'), 'reveal initial state guard missing');
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'CSS reduced-motion fallback missing');
+  assert.ok(html.includes('class="cine-grain"') && html.includes('class="chapter-rail"'), 'cinematic overlays missing');
+  const gsap = readSite('vendor/gsap.min.js');
+  const st = readSite('vendor/ScrollTrigger.min.js');
+  const lenis = readSite('vendor/lenis.min.js');
+  assert.ok(gsap.length > 50000 && st.length > 30000 && lenis.length > 15000, 'vendor bundles look truncated');
+  assert.ok(readSite('vendor/LENIS-LICENSE.txt').includes('MIT License'), 'Lenis MIT license missing');
+  assert.ok(readSite('vendor/GSAP-LICENSE.txt').includes('Standard License'), 'GSAP license note missing');
 });
 
 test('data JSON files follow schema and font license is bundled', () => {
   const update = JSON.parse(readSite('data/update.json'));
   assert.equal(update.schema, 1);
-  assert.equal(update.sample, true);
+  assert.match(update.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(update.tag, 'v' + update.version);
   assert.equal(update.windows.fileName, 'NaiwaRun-Setup.exe');
   assert.equal(update.android.fileName, 'NaiwaRun.apk');
   assert.match(update.windows.sha256, /^[0-9a-f]{64}$/);

@@ -58,6 +58,7 @@
 - **更快更稳**：官网也改为自托管站酷快乐体子集（137KB woff2 + OFL），移除 Google Fonts 外链；所有脚本仍为 `defer`，下载链接仍只指向 GitHub Releases 固定直链，绝不出现 `latest/download`。
 - **保留实时能力**：`website/app.js` 继续双通道读取 `update.json` / `releases.json`（原始仓库 + 本地兜底），实时更新版本胶囊、下载按钮、安装包大小与 SHA-256；更新记录只展示最近 3 条，完整历史留在 Releases。
 - **测试同步更新**：`website/tests/site-smoke.mjs` 7 项静态/契约测试全部通过（本地引用、OG/SEO、简洁结构约束、下载直链、app.js 安全 DOM 契约、数据 schema、字体许可）。
+- **官网电影级滚动动效（仅官网，游戏本体零改动）**：本地内置 GSAP 3.15.1（ScrollTrigger）+ Lenis 1.3.32（含各自许可声明），实现首屏标题逐字入场、按钮/实机图分镜落位、实机画面钉住横向胶片推进、章节时间轴与进度条、下载/更新/问答逐段显影；移动端自动降级为纵向显影，`prefers-reduced-motion` 下零动效且内容完全可见。新增 `website/tests/motion-smoke.mjs` 6 组 Playwright 实测全过。
 
 ---
 

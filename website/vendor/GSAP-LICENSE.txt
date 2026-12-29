@@ -1,0 +1,7 @@
+GSAP 3.15.1 — gsap.min.js, ScrollTrigger.min.js
+Copyright (c) GreenSock, Inc. (GSAP is now part of Webflow)
+
+License: GSAP Standard License — GSAP is free for everyone.
+Full license text: https://gsap.com/standard-license/
+
+Bundled locally for the 奶娃快跑 official website scroll motion (no CDN dependency).
