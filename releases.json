@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-27T13:09:16.304Z",
+  "updatedAt": "2026-12-29T09:12:57.187Z",
   "releases": [
+    {
+      "tag": "v1.9.0",
+      "name": "奶娃快跑 v1.9.0 · 全链路性能强化版（弹窗休眠/街景实例化/角色量化/自托管字体）",
+      "publishedAt": "2026-12-29T09:12:53Z",
+      "body": "⚡ 奶娃快跑 v1.9.0 · 全链路性能强化版\n\n不改玩法数值、赛道随机数顺序、碰撞判定与同种子路线，专攻静态审计后剩余的渲染空转、启动等待与 Draw Call 大头。\n\n亮点\n- 弹窗 / 暂停零渲染休眠：设置、成就、每日、商店列表、更新面板、海报盖住首页舞台时不更新不渲染；暂停 / 结算 / 祝福抽卡停掉 rAF，仅保留 100ms 手柄轮询，点击/按键/恢复立即唤醒；手机菜单降为 30fps、高刷屏菜单最高 60fps。实测弹窗遮挡与暂停态 0 次渲染。\n- GLB 首屏提前预取：新增 preload-glb.js 放到 <head> 最前，早于约 700KB 大脚本解析并发拉取 5 个 GLB；本地回归首包请求 40–50ms（早于 three.min.js）。基准实测 GLB 首次请求 79.4ms。\n- 街景 / 建筑 / 树影实例化合批：同 key 街景原型拆成按几何/材质的 InstancedMesh，保留远近 LOD、farHide 招牌隐藏与池复用；200m 场景 Draw Call 225 → 98（-56%），50m 基准场景 Draw 148；?nobatch=1 可回退对照。冻结画面逐像素对比平均差 0.98/255，视觉一致。\n- 角色 GLB 离线量化：豆包老师 1,141,116 → 772,048 bytes（-32.34%），奶娃 717,384 → 520,028 bytes（-27.51%），5 个 GLB 合计 -566,424 bytes（-10.95%）；原始包围盒写入 extras.naiwaBounds，运行时还原身高/落地，动画、骨骼与 IBM 全部校验保留。\n- 预热 GPU 自适应预算：每帧至少 1 批、最多 6 批且 ≤4.5ms，快机少等数十帧、慢机不冻结；加载期跳过首页舞台更新。\n- 启动细节：顶点色 sRGB 改 256 项字节查表，反量化/发光属性直读 typed array 并正确处理交错缓冲；配音延后到 bootReady 空闲预取、首次点击只解码 start，其余按需解码。\n- 自托管站酷快乐体：182KB woff2 子集 + OFL 许可，移除 Google Fonts 外链与 CSP 外部字体域，国内网络不再被阻塞或晚到重绘。\n\n验证\n- npm test：115 项全过。\n- Playwright：导演 40 项、网页更新 8 项、触屏手势 5 项、稳定性回归 6 组、模型自愈 4 项、新增性能专项 8 组全部通过。\n- node scripts/benchmark-perf.mjs --no-baseline：8 项硬卡点全 PASS（boot_honest / glb_parallel_early / five_cycle_no_unbounded_leak / power_geometry_no_leak / preset_semantics_and_clarity / determinism_repeat_identical / js_nonrender_4x_cpu_p95_budget / scenarios_rendered_sufficient）。\n- node scripts/optimize-models.mjs --check：5 个 GLB 结构/量化校验全过。\n\n下载\n- 网页在线试玩：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n- Windows 安装包 / Android APK 由 CI 自动构建、校验后附在本 Release。\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.3 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.4 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：17a637215a7a9ec88784156376100c856c184a6cef440db7c8f611a9cc2af1dc  \nSHA-256（Android）：dc7f7c3e599b4510cee9e68ec8d929c0e048982155ab1bdec081804f751162c5\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.0",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.0",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 124041139,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 131216,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6697609,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2573,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.0/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.8.3",
       "name": "奶娃快跑 v1.8.3 · 豆包老师不再变「几何体」：模型素材加载自愈",
