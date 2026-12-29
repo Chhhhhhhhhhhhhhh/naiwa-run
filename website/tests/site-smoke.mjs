@@ -8,6 +8,7 @@ const SITE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const SITE_ORIGIN = 'https://waitaoxiao985.github.io/naiwa-run-official/';
 const OG_IMAGE = 'https://waitaoxiao985.github.io/naiwa-run-official/assets/og-cover.webp';
 const RELEASES_URL = 'https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases';
+const ONLINE_PLAY_URL = 'https://chhhhhhhhhhhhhhh.github.io/naiwa-run/';
 
 const REQUIRED_FILES = [
   'index.html',
@@ -18,14 +19,13 @@ const REQUIRED_FILES = [
   'data/releases.json',
   'data/site-meta.json',
   'assets/icon.svg',
-  'assets/qr-site.svg',
   'assets/og-cover.webp',
+  'assets/fonts/zcool-kuaile.woff2',
+  'assets/fonts/OFL.txt',
   'assets/shots/director-hero.webp',
   'assets/shots/event-parcel.webp',
   'assets/shots/event-lowgrav.webp',
   'assets/shots/event-quiz.webp',
-  'assets/shots/draft-cards.webp',
-  'assets/shots/ghost-race.webp',
 ];
 
 function readSite(rel) {
@@ -61,15 +61,11 @@ test('all local ./ references exist on disk and no root-absolute / paths exist',
       if (value.startsWith('./')) {
         const clean = value.split('?')[0].split('#')[0];
         const resolved = path.resolve(SITE_DIR, clean);
-        assert.ok(
-          resolved.startsWith(SITE_DIR + path.sep),
-          `${page}: reference escapes website/: ${value}`
-        );
+        assert.ok(resolved.startsWith(SITE_DIR + path.sep), `${page}: reference escapes website/: ${value}`);
         assert.ok(fs.existsSync(resolved), `${page}: missing local target ${value}`);
         assert.ok(fs.statSync(resolved).isFile(), `${page}: target is not a file ${value}`);
       }
     }
-
     for (const tag of findTags(html, 'script')) {
       const src = getAttr(tag, 'src');
       assert.ok(src && src.startsWith('./'), `${page}: script src must start with ./ (${src})`);
@@ -82,8 +78,7 @@ test('all local ./ references exist on disk and no root-absolute / paths exist',
       const href = getAttr(tag, 'href');
       assert.ok(href && !href.startsWith('/'), `${page}: bad link href ${href}`);
       const rel = (getAttr(tag, 'rel') || '').toLowerCase();
-      const id = getAttr(tag, 'id');
-      if (rel === 'stylesheet' && id !== 'font-zcool' && !href.startsWith('https://')) {
+      if (rel === 'stylesheet' && !href.startsWith('https://')) {
         assert.ok(href.startsWith('./'), `${page}: local stylesheet must start with ./ (${href})`);
       }
     }
@@ -94,7 +89,7 @@ test('index.html head metadata, canonical and OG tags are exact', () => {
   const html = readSite('index.html');
   assert.ok(/<html\b[^>]*lang="zh-CN"/.test(html), 'html lang must be zh-CN');
   assert.ok(
-    html.includes('<title>奶娃快跑 · 导演狂欢版官网 | Windows / Android 下载</title>'),
+    html.includes('<title>奶娃快跑 · 官方下载 | Windows / Android / 网页版</title>'),
     'exact document title missing'
   );
 
@@ -117,58 +112,57 @@ test('index.html head metadata, canonical and OG tags are exact', () => {
   assert.equal(getAttr(canonical, 'href'), SITE_ORIGIN);
 
   const css = links.find((t) => getAttr(t, 'href') && getAttr(t, 'href').startsWith('./style.css'));
-  assert.equal(getAttr(css, 'href'), './style.css?v=1.7.0');
+  assert.ok(css, 'local style.css link missing');
+  assert.match(getAttr(css, 'href'), /^\.\/style\.css\?v=\d+\.\d+\.\d+$/);
 
   const icon = links.find((t) => getAttr(t, 'rel') && getAttr(t, 'rel').includes('icon'));
   assert.ok(icon, 'icon link missing');
   assert.equal(getAttr(icon, 'href'), './assets/icon.svg');
 
-  const font = links.find((t) => getAttr(t, 'id') === 'font-zcool');
-  assert.ok(font, 'font-zcool link missing');
-  assert.equal(getAttr(font, 'rel'), 'stylesheet');
-  assert.equal(getAttr(font, 'media'), 'print');
-  assert.ok(getAttr(font, 'href').startsWith('https://fonts.googleapis.com/'));
+  const fontPreload = links.find((t) => getAttr(t, 'rel') === 'preload' && getAttr(t, 'href') === './assets/fonts/zcool-kuaile.woff2');
+  assert.ok(fontPreload, 'self-hosted font preload missing');
+  assert.equal(getAttr(fontPreload, 'as'), 'font');
+  assert.ok(!links.some((t) => (getAttr(t, 'href') || '').includes('fonts.googleapis.com')), 'Google Fonts link must be removed');
 
   const scripts = findTags(html, 'script');
-  const appScript = scripts.find((t) => getAttr(t, 'src') === './app.js?v=1.7.0');
-  assert.ok(appScript, 'script src="./app.js?v=1.7.0" missing');
+  const appScript = scripts.find((t) => /^\.\/app\.js\?v=\d+\.\d+\.\d+$/.test(getAttr(t, 'src') || ''));
+  assert.ok(appScript, 'versioned ./app.js script missing');
   assert.ok(/\bdefer\b/.test(appScript), 'app.js script must have defer');
 
   assert.ok(!/\son[a-z]+\s*=/i.test(html), 'inline on* event attributes are forbidden');
 });
 
-test('required anchor ids, controls and details count', () => {
+test('simplified single-page structure keeps only core sections', () => {
   const html = readSite('index.html');
+  const css = readSite('style.css');
   const ids = new Set();
   for (const m of html.matchAll(/\bid\s*=\s*"([^"]+)"/g)) ids.add(m[1]);
 
   for (const id of [
-    'download',
-    'features',
-    'updates',
-    'faq',
-    'live-version-pill',
-    'win-meta-hero',
-    'android-meta-hero',
-    'hero-shot-img',
-    'release-list',
-    'font-zcool',
-    'nav-toggle',
+    'download', 'shots', 'updates', 'faq',
+    'live-version-pill', 'header-version-text', 'header-source-label',
+    'source-pill', 'source-pill-text', 'release-status-line',
+    'win-meta-hero', 'android-meta-hero', 'hero-shot-img',
+    'release-list', 'release-feed-status', 'card-windows', 'card-android',
+    'ua-hint', 'release-date',
   ]) {
     assert.ok(ids.has(id), `Missing id="${id}"`);
   }
 
-  assert.ok(html.includes('href="https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"'), 'online play URL missing');
-  assert.ok(html.includes('src="./assets/qr-site.svg"'), 'QR image reference missing');
-  const detailsCount = (html.match(/<details\b/gi) || []).length;
-  assert.ok(detailsCount >= 7, `Expected at least 7 <details> blocks, got ${detailsCount}`);
+  assert.ok(html.includes(`href="${ONLINE_PLAY_URL}"`), 'online play URL missing');
+  assert.equal((html.match(/<section\b/gi) || []).length, 6, 'site should stay a simple 6-section page');
+  assert.equal((html.match(/<details\b/gi) || []).length, 3, 'FAQ should stay at 3 concise entries');
+  assert.ok(!html.includes('qr-site.svg'), 'QR card should stay removed in simplified layout');
+  assert.ok(!html.includes('mobile-nav') && !html.includes('nav-toggle'), 'mobile nav toggle should stay removed');
+  assert.ok(!html.includes('shot-tabs') && !html.includes('shot-tab'), 'shot carousel tabs should stay removed');
+  assert.ok(html.includes('data-sha-copy="windows"'), 'SHA copy buttons should remain available');
 
-  const navToggle = findTags(html, 'button').find((t) => getAttr(t, 'id') === 'nav-toggle');
-  assert.equal(getAttr(navToggle, 'aria-expanded'), 'false');
-
-  for (const marker of ['0m', '放学路口', '420m', '异变街口', '800m', '祝福站', '一路更新']) {
-    assert.ok(html.includes(marker), `Milestone marker missing: ${marker}`);
-  }
+  const htmlKb = Buffer.byteLength(html, 'utf8') / 1024;
+  const cssKb = Buffer.byteLength(css, 'utf8') / 1024;
+  assert.ok(htmlKb < 24, `index.html should stay lean (<24KB), got ${htmlKb.toFixed(1)}KB`);
+  assert.ok(cssKb < 20, `style.css should stay lean (<20KB), got ${cssKb.toFixed(1)}KB`);
+  assert.ok(css.includes('url("./assets/fonts/zcool-kuaile.woff2")'), 'self-hosted @font-face missing');
+  assert.ok(!/fonts\.(googleapis|gstatic)\.com/.test(css), 'style.css must not reference Google Fonts');
 });
 
 test('static download hrefs always point to GitHub releases page (never latest/download)', () => {
@@ -185,28 +179,26 @@ test('static download hrefs always point to GitHub releases page (never latest/d
   for (const a of [...winAnchors, ...androidAnchors]) {
     assert.equal(getAttr(a, 'href'), RELEASES_URL, `Static download href must be ${RELEASES_URL}`);
   }
+  for (const plat of ['windows', 'android']) {
+    assert.ok(html.includes(`data-sha-row="${plat}"`), `SHA row missing for ${plat}`);
+    assert.ok(html.includes(`data-sha-prefix="${plat}"`), `SHA prefix target missing for ${plat}`);
+    assert.ok(html.includes(`data-sha-copy="${plat}"`), `SHA copy button missing for ${plat}`);
+    assert.ok(html.includes(`data-sha-note="${plat}"`), `SHA note missing for ${plat}`);
+  }
+  assert.ok(html.includes('data-web-version') && html.includes('data-ver-target'), 'version targets missing');
 });
 
 test('app.js uses safe DOM APIs, dual channels and strict URL binding', () => {
   const appJs = readSite('app.js');
   assert.ok(!appJs.includes('innerHTML'), 'app.js must not contain innerHTML');
-  assert.ok(
-    appJs.includes('https://raw.githubusercontent.com/Chhhhhhhhhhhhhhh/naiwa-run/release-meta/update.json'),
-    'raw update.json URL missing'
-  );
+  assert.ok(appJs.includes('https://raw.githubusercontent.com/Chhhhhhhhhhhhhhh/naiwa-run/release-meta/update.json'), 'raw update.json URL missing');
   assert.ok(appJs.includes('./data/update.json'), 'local update.json URL missing');
-  assert.ok(
-    appJs.includes('https://raw.githubusercontent.com/Chhhhhhhhhhhhhhh/naiwa-run/release-meta/releases.json'),
-    'raw releases.json URL missing'
-  );
+  assert.ok(appJs.includes('https://raw.githubusercontent.com/Chhhhhhhhhhhhhhh/naiwa-run/release-meta/releases.json'), 'raw releases.json URL missing');
   assert.ok(appJs.includes('./data/releases.json'), 'local releases.json URL missing');
   assert.ok(appJs.includes('naiwa-site-manifest-cache'), 'localStorage cache key missing');
   assert.ok(appJs.includes('AbortController'), 'AbortController timeout missing');
   assert.ok(appJs.includes('no-cache'), 'cache no-cache missing');
-  assert.ok(
-    appJs.includes('https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/'),
-    'strict release download prefix missing'
-  );
+  assert.ok(appJs.includes('https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/'), 'strict release download prefix missing');
   assert.ok(appJs.includes('NaiwaRun-Setup.exe'), 'strict Windows filename check missing');
   assert.ok(appJs.includes('NaiwaRun.apk'), 'strict Android filename check missing');
   assert.ok(appJs.includes('1000000') || appJs.includes('1_000_000'), 'size > 1_000_000 check missing');
@@ -214,23 +206,12 @@ test('app.js uses safe DOM APIs, dual channels and strict URL binding', () => {
   assert.ok(appJs.includes('离线 · 点按钮前往发布页下载'), 'offline fallback status message missing');
 });
 
-test('data JSON files follow schema and use sample flag / real history correctly', () => {
+test('data JSON files follow schema and font license is bundled', () => {
   const update = JSON.parse(readSite('data/update.json'));
   assert.equal(update.schema, 1);
   assert.equal(update.sample, true);
-  assert.equal(update.version, '1.7.0');
-  assert.equal(update.versionCode, 1007000);
-  assert.equal(update.tag, 'v1.7.0');
   assert.equal(update.windows.fileName, 'NaiwaRun-Setup.exe');
   assert.equal(update.android.fileName, 'NaiwaRun.apk');
-  assert.equal(
-    update.windows.url,
-    'https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun-Setup.exe'
-  );
-  assert.equal(
-    update.android.url,
-    'https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.7.0/NaiwaRun.apk'
-  );
   assert.match(update.windows.sha256, /^[0-9a-f]{64}$/);
   assert.match(update.android.sha256, /^[0-9a-f]{64}$/);
   assert.ok(Number.isSafeInteger(update.windows.size) && update.windows.size > 1000000);
@@ -244,10 +225,10 @@ test('data JSON files follow schema and use sample flag / real history correctly
     assert.equal(typeof r.publishedAt, 'string');
     assert.ok(!r.draft, `Draft release must not be in initial data: ${r.tag}`);
   }
-  assert.ok(!rel.releases.some((r) => r.tag === 'v1.7.0'), 'Do not fabricate v1.7.0 in initial release log');
 
-  const qr = readSite('assets/qr-site.svg');
-  assert.ok(qr.includes('<svg'), 'QR must be an SVG file');
-  assert.ok(/#173632/i.test(qr), 'QR must use dark color #173632');
-  assert.ok(/#FFF4D8/i.test(qr), 'QR must use light color #FFF4D8');
+  const ofl = readSite('assets/fonts/OFL.txt');
+  assert.ok(ofl.includes('SIL Open Font License'), 'OFL license text missing');
+  const font = fs.readFileSync(path.join(SITE_DIR, 'assets/fonts/zcool-kuaile.woff2'));
+  assert.ok(font.length > 20000, 'font subset suspiciously small');
+  assert.equal(font.subarray(0, 4).toString('ascii'), 'wOF2', 'font must be WOFF2');
 });

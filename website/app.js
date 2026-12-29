@@ -517,7 +517,8 @@
         if (b.timeVal !== a.timeVal) return b.timeVal - a.timeVal;
         return compareVersions(b.tag.replace(/^v/, ''), a.tag.replace(/^v/, ''));
       });
-      var top = merged.slice(0, 8);
+      // 官网保持简洁：更新记录只展示最近 3 条，完整历史留在 GitHub Releases。
+      var top = merged.slice(0, 3);
 
       if (listEl) {
         var nodes = [];

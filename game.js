@@ -5297,7 +5297,7 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.0',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.1',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
   flushSave: flushAllSaves,
 };

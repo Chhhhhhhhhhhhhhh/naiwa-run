@@ -3,7 +3,7 @@
   'use strict';
 
   function versionCodeFrom(v) {
-    const parts = String(v || '1.9.0').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+    const parts = String(v || '1.9.1').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
     return (parts[0] || 0) * 1000000 + (parts[1] || 0) * 1000 + (parts[2] || 0);
   }
 
@@ -33,7 +33,7 @@
 
     async getAppInfo() {
       const kind = this.kind();
-      const fallbackV = (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.0';
+      const fallbackV = (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.1';
       if (kind === 'desktop' && window.NaiwaDesktop?.getInfo) {
         const info = await window.NaiwaDesktop.getInfo();
         return { platform: 'desktop', versionName: info.version || fallbackV, versionCode: versionCodeFrom(info.version || fallbackV) };

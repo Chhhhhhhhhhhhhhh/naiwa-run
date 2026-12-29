@@ -4,9 +4,9 @@
 
 **放学别走！躲过热梗障碍，甩开豆包老师，一路狂奔到天黑！**
 
-一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页；**v1.9.0 全链路性能强化版**再补齐弹窗/暂停零渲染休眠、GLB 首屏提前预取、街景/建筑/树影实例化合批、角色 GLB 量化、自托管字体与配音延后加载！
+一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页；**v1.9.0 全链路性能强化版**再补齐弹窗/暂停零渲染休眠、GLB 首屏提前预取、街景/建筑/树影实例化合批、角色 GLB 量化、自托管字体与配音延后加载；**v1.9.1** 将官网精简为更轻快的单页下载站。
 
-[![版本](https://img.shields.io/badge/版本-v1.9.0-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.9.1-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
@@ -44,6 +44,20 @@
 | ![连击心流](screenshots/09-combo-flow.png) | ![奶瓶雨奖励关](screenshots/10-bottle-rain.png) |
 | **⚠️ 3000m 狂暴期：豆包老师扔粉笔** | **📸 一键生成战绩海报** |
 | ![老师扔粉笔](screenshots/11-chalk-overdrive.png) | ![战绩海报](screenshots/12-poster-share.png) |
+
+---
+
+<a id="v191-site"></a>
+
+## 🧹 v1.9.1 官网精简改版
+
+把官网从「信息很满的活动长页」收敛成「一屏看懂、两步下载」的单页下载站，游戏本体玩法与数值零改动：
+
+- **结构从 11 个大区块收敛为 6 个**：首屏（标题 + 实机图 + Windows / Android / 网页三按钮）→ 4 条玩法亮点 → 3 张实机画面 → 下载卡片（Windows / Android / 网页，保留实时版本、大小与 SHA-256 校验/复制）→ 更新记录（只显示最近 3 条）→ 3 条常见问题；移除二维码卡片、镜头轮播 Tab、技能长列表、时间线、里程碑墙、移动端抽屉导航与多列大页脚。
+- **页面长度**：桌面端整页高度 **8594 → 3206px（-63%）**，手机端 **16228 → 4956px（-69%）**；`index.html` 52.5KB → 约 13KB，`style.css` 40.7KB → 约 10KB。
+- **更快更稳**：官网也改为自托管站酷快乐体子集（137KB woff2 + OFL），移除 Google Fonts 外链；所有脚本仍为 `defer`，下载链接仍只指向 GitHub Releases 固定直链，绝不出现 `latest/download`。
+- **保留实时能力**：`website/app.js` 继续双通道读取 `update.json` / `releases.json`（原始仓库 + 本地兜底），实时更新版本胶囊、下载按钮、安装包大小与 SHA-256；更新记录只展示最近 3 条，完整历史留在 Releases。
+- **测试同步更新**：`website/tests/site-smoke.mjs` 7 项静态/契约测试全部通过（本地引用、OG/SEO、简洁结构约束、下载直链、app.js 安全 DOM 契约、数据 schema、字体许可）。
 
 ---
 
@@ -417,12 +431,12 @@ python -m http.server 8080
 
 ```bash
 npm install
-npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
+npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更新/安卓契约测试
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
-node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
+node --test website/tests/site-smoke.mjs # 官网静态/契约测试（7 项；CI verify 同样执行）
 node scripts/run-browser-tests.mjs       # Playwright：导演 40 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组 + 模型自愈 4 项 + v1.9.0 性能 8 组
-npm run sync:version -- --tag v1.9.0     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.9.0 --check   # 校验版本文件一致（CI 必过项；?v= 需同步手动更新）
+npm run sync:version -- --tag v1.9.1     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.9.1 --check   # 校验版本文件一致（CI 必过项；?v= 需同步手动更新）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）
@@ -463,7 +477,7 @@ version.json|js   版本与 versionCode 单一来源（由 scripts/sync-version.
 desktop/          Electron 主进程、preload 安全桥、127.0.0.1 本地 HTTP、自动更新状态机与图标
 android/          Capacitor 9 Android 工程（含自研 NaiwaNative 更新插件）
 mobile-plugin/    NaiwaNative 插件 Java 源码、幂等补丁脚本与图标/启动图生成器
-website/          v1.7.0 官方网站静态源码（放学黑板报风格，双通道实时数据）
+website/          v1.9.1 官方网站静态源码（简洁单页下载站，自托管字体 + 双通道实时数据）
 scripts/          版本同步、GLB 离线量化(optimize-models)、独立性能基准(benchmark-perf)、安卓同步、更新清单、原子发布与测试脚本
 tests/            Node 单测、安卓契约、Playwright 浏览器实测与打包/模拟器冒烟脚本
 .github/workflows/release-packages.yml  Windows + Android 云端构建、冒烟、原子发版流水线
