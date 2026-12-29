@@ -19,10 +19,12 @@ renderer.domElement.id = 'game';
 stage.insertBefore(renderer.domElement, stage.firstChild);
 Models.initStudioEnv(renderer);
 const postFX = Models.postProcessor(renderer);
-let needsRender = true;
+let needsRender = true, rafId = 0, loopStarted = false, loopSleeping = false, idleTimer = 0;
+let lastMenuRenderAt = 0, menuDtAccum = 0;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xede2d1, 50, 126);
+scene.add(Models.sceneryBatchRoot);
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
 scene.add(camera);
 const speedLines = Models.speedLines();
@@ -327,7 +329,7 @@ function applyQualityPreset(preset, { persist = true, doResize = true } = {}) {
   }
   syncGfxToggleUI();
   if (doResize) resize();
-  needsRender = true;
+  markNeedsRender();
 }
 
 syncGfxToggleUI();
@@ -355,12 +357,12 @@ document.getElementById('select-fps-cap')?.addEventListener('change', e => {
   safeStoreSet('naiwa-fps-cap', targetFpsMode);
   resetAutoBaseline();
   lastTime = performance.now();
-  needsRender = true;
+  markNeedsRender();
 });
 if (coarseMediaQuery && typeof coarseMediaQuery.addEventListener === 'function') {
   coarseMediaQuery.addEventListener('change', e => {
     handheld = !!e.matches;
-    needsRender = true;
+    markNeedsRender();
     resize();
   });
 }
@@ -592,7 +594,7 @@ function syncPlayerCosmetics() {
   const skins = shopSkins();
   if (player.userData.fallbackCosmetics) player.userData.fallbackCosmetics.setSkins(skins);
   if (rigCosmetics) rigCosmetics.setSkins(skins);
-  needsRender = true;
+  markNeedsRender();
 }
 syncPlayerCosmetics();
 if (typeof ShopSys !== 'undefined') {
@@ -601,7 +603,7 @@ if (typeof ShopSys !== 'undefined') {
     ShopSys.onModalChange(open => {
       if (homeStage && typeof homeStage.setFittingMode === 'function') {
         homeStage.setFittingMode(open);
-        needsRender = true;
+        markNeedsRender();
       }
       document.body.classList.toggle('shop-modal-open', Boolean(open));
       syncPlayerCosmetics();
@@ -688,7 +690,14 @@ function updateWorldBend(dt) {
 }
 function riggedCharacter(gltf, height, rimUniforms) {
   const model = gltf.scene;
-  const bounds = new THREE.Box3().setFromObject(model);
+  // 量化角色 GLB 的顶点在归一化空间，GPU 蒙皮用调整后的 IBM 还原到原始坐标系；
+  // 包围盒必须取离线写入的原始局部空间 bounds，不能用归一化几何的 Box3（否则角色被放大 1.5 倍）。
+  const saved = gltf && gltf.scene && gltf.scene.userData && gltf.scene.userData.naiwaBounds;
+  const bounds = saved && Array.isArray(saved.min) && Array.isArray(saved.max) && saved.min.length === 3 && saved.max.length === 3
+    ? new THREE.Box3(
+        new THREE.Vector3(saved.min[0], saved.min[1], saved.min[2]),
+        new THREE.Vector3(saved.max[0], saved.max[1], saved.max[2]))
+    : new THREE.Box3().setFromObject(model);
   const scale = height / (bounds.max.y - bounds.min.y);
   model.scale.setScalar(scale);
   model.position.y = -bounds.min.y * scale;
@@ -864,7 +873,7 @@ function loadGameArt() {
       failures++;
       console.warn('资源加载失败，已启用备用模型', stage.url, error);
     }
-    needsRender = true;
+    markNeedsRender();
   };
 
   const markInstalled = (stage, gltf) => {
@@ -878,7 +887,7 @@ function loadGameArt() {
       syncPartialUI();
       if (bootReadyFired && failures === 0) toastNotice('高清模型素材已自动恢复', 2200);
     }
-    needsRender = true;
+    markNeedsRender();
   };
 
   const finishBootStage = stage => {
@@ -1031,7 +1040,7 @@ function loadGameArt() {
           window.dispatchEvent(new CustomEvent('naiwa-boot-ready'));
         }
         bootReadyFired = true;
-        needsRender = true;
+        markNeedsRender();
         if (startRequested) startGame();
         for (const stage of stages) {
           if (stage.failed && !stage.installed) scheduleBackgroundRetry(stage);
@@ -1649,8 +1658,13 @@ function prewarmPools(progress, ready) {
         phase = 'gpu';
       }
     } else if (phase === 'gpu') {
-      // 每帧只执行 1 个材质预热小批（≤2 个材质），让 Shader 编译跨 rAF 帧均匀铺开
-      runOneGpuStep();
+      // 自适应时间预算：至少 1 批、最多 6 批；快机上把多个小批压进同一帧（≤4.5ms），
+      // 慢机上单批超预算即停，仍保持「一帧最多 link 少量 Shader」的防冻结语义。
+      let steps = 0;
+      do {
+        runOneGpuStep();
+        steps++;
+      } while (phase === 'gpu' && steps < 6 && performance.now() - start < 4.5);
       if (phase === 'gpu') progress(0.30 + 0.70 * Math.min(1, batchIdx / totalBatches));
     }
     if (phase !== 'done') requestAnimationFrame(prewarmFrame);
@@ -2015,11 +2029,19 @@ function spawnPattern(pos) {
   return end;
 }
 const sceneryPools = Object.create(null);
+const sceneryProxyPools = Object.create(null);
 const SCENERY_POOL_MAX = 24;
 function retireScenery(entry) {
   const { mesh } = entry;
   scene.remove(mesh);
   mesh.visible = false;
+  if (mesh.userData && mesh.userData.sceneryInstanced) {
+    Models.releaseSceneryProxy(mesh);
+    const bkey = mesh.userData.batchKey;
+    const bpool = sceneryProxyPools[bkey] || (sceneryProxyPools[bkey] = []);
+    if (bpool.length < SCENERY_POOL_MAX) bpool.push(mesh);
+    return;
+  }
   const key = mesh.userData.poolKey;
   if (!key) { disposeObject(mesh); return; }
   const pool = sceneryPools[key] || (sceneryPools[key] = []);
@@ -2027,6 +2049,23 @@ function retireScenery(entry) {
   else disposeObject(mesh);
 }
 function addScenery(factory, x, pos, rotation = 0, y = 0.1, scale = 1, key = null) {
+  if (streetKitReady && key) {
+    const bpool = sceneryProxyPools[key] || (sceneryProxyPools[key] = []);
+    let proxy = bpool.pop();
+    if (proxy) Models.activateSceneryProxy(proxy);
+    else proxy = Models.acquireSceneryProxy(key, factory);
+    if (proxy) {
+      proxy.visible = true;
+      proxy.position.set(x, y, G.distance - pos);
+      proxy.rotation.set(0, rotation, 0);
+      if (Array.isArray(scale)) proxy.scale.set(scale[0], scale[1], scale[2]);
+      else proxy.scale.setScalar(scale);
+      const far = proxy.position.z < -streetLodDistance();
+      Models.setStreetDetail(proxy, far);
+      G.buildings.push({ trackPos: pos, mesh: proxy, far, key, fallbackFactory: null });
+      return;
+    }
+  }
   const batch = !streetKitReady && factory !== Models.crosswalk;
   const poolable = Boolean(key) && !batch;
   const pool = poolable ? (sceneryPools[key] || (sceneryPools[key] = [])) : null;
@@ -2782,6 +2821,7 @@ function showGameOver() {
   home.classList.add('hidden');
   document.getElementById('btn-restart').focus({ preventScroll: true });
   if (isRecord) AudioSys.say('遥遥领先!', 0);
+  markNeedsRender();
 }
 function collectCoin(o, at, fromMagnet = false) {
   const prev = G.coins;
@@ -3482,6 +3522,7 @@ function updateWorldMeshes(dt) {
       Models.setStreetDetail(mesh, far);
     }
   }
+  Models.syncSceneryBatches();
   for (const cloud of clouds) {
     cloud.position.x += dt * 0.48;
     if (cloud.position.x > 184) cloud.position.x = -184;
@@ -4032,6 +4073,7 @@ function enterPlayDirect(fromHome) {
   updateCoach();
   AudioSys.say('奶娃快跑,冲鸭!', 0); popup('冲鸭!', '#ffd93f');
   updateHUD();
+  markNeedsRender();
 }
 /* ---------- 开场动画：放学被豆包老师抓作业，奶娃转身开跑 ---------- */
 const INTRO_LENGTH = 6.6;
@@ -4172,6 +4214,7 @@ function startIntro() {
   introSkip.focus({ preventScroll: true });
   ensureWorld();
   updateWorldMeshes(0);
+  markNeedsRender();
 }
 function updateIntro(dt) {
   intro.t = Math.min(INTRO_LENGTH, intro.t + dt);
@@ -4217,6 +4260,7 @@ function finishIntro(skipped) {
   updateCoach();
   AudioSys.say('奶娃快跑,冲鸭!', 0); popup('冲鸭!', '#ffd93f');
   updateHUD();
+  markNeedsRender();
 }
 /* ---------- 被抓过场：与开场共用 #intro 遮罩 ---------- */
 const CAPTURE_EVENTS = [
@@ -4290,6 +4334,7 @@ function togglePause(auto = false) {
     AudioSys.resume();
     AudioSys.duckBGM(false);
   }
+  markNeedsRender();
 }
 function toggleMute() {
   AudioSys.toggleMute();
@@ -4329,6 +4374,7 @@ function showMenu() {
   syncChallengeMenuTag();
   randomizeMenu();
   startButton.focus({ preventScroll: true });
+  markNeedsRender();
 }
 function pauseToMenu() {
   if (G.state === 'pause') showMenu();
@@ -4468,7 +4514,7 @@ window.addEventListener('focus', () => {
     AudioSys.resume();
     AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
   }
-  needsRender = true;
+  markNeedsRender();
 });
 document.addEventListener('visibilitychange', () => {
   lastTime = performance.now();
@@ -4484,7 +4530,7 @@ document.addEventListener('visibilitychange', () => {
       AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
     }
   }
-  needsRender = true;
+  markNeedsRender();
 });
 
 // Android Capacitor 原生前台/后台事件（由 NaiwaNativePlugin handleOnPause/Resume 派发）
@@ -4505,7 +4551,7 @@ window.addEventListener('naiwa-app-state', e => {
       AudioSys.duckBGM(G.state === 'intro' || G.state === 'dying');
     }
   }
-  needsRender = true;
+  markNeedsRender();
 });
 
 // Android 硬件返回键契约（NaiwaNativePlugin）：返回 'handled' 留在应用内，返回 'background' 原生 moveTaskToBack(true)
@@ -4869,7 +4915,7 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   if (homeStage) homeStage.resize(w, h);
-  needsRender = true;
+  markNeedsRender();
 }
 window.addEventListener('resize', resize);
 if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
@@ -4897,7 +4943,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
   resize();
   lastTime = performance.now();
   resetAutoBaseline();
-  needsRender = true;
+  markNeedsRender();
   try { toastNotice('图形显示已恢复', 2000); } catch (err) {}
 });
 
@@ -4956,8 +5002,72 @@ function updatePerfHud(rawDeltaMs) {
 let lastTime = performance.now();
 let bodyInRun = false;
 let artLoadScheduled = false;
+function menuHomeCovered() {
+  if (!homeStage) return false;
+  try {
+    if (typeof DirectorSys !== 'undefined' && DirectorSys.isModalOpen && DirectorSys.isModalOpen()) return true;
+    if (typeof AchievementSys !== 'undefined' && AchievementSys.isModalOpen && AchievementSys.isModalOpen()) return true;
+    if (typeof ShopSys !== 'undefined' && ShopSys.isModalOpen && ShopSys.isModalOpen()) {
+      // 桌面端右侧 / 手机试穿预览仍能看到 3D 舞台，其余商店列表态遮挡时同样停绘
+      const fitting = typeof homeStage.isFitting === 'function' && homeStage.isFitting();
+      const shopModal = document.getElementById('shop-modal');
+      const previewVisible = fitting && (window.innerWidth >= 900 || Boolean(shopModal && shopModal.classList.contains('mobile-preview')));
+      return !previewVisible;
+    }
+    if (typeof posterModalOpen !== 'undefined' && posterModalOpen) return true;
+    if (window.UpdateClient && typeof window.UpdateClient.getState === 'function') {
+      const st = window.UpdateClient.getState();
+      if (st && st.panelOpen) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function shouldSleepLoop() {
+  if (!prewarmGpuDone || contextLost) return false;
+  if (G.state === 'pause' || G.state === 'over' || G.state === 'draft') return true;
+  if (G.state === 'menu' && homeStage && menuHomeCovered()) return true;
+  return false;
+}
+function menuFrameIntervalMs() {
+  const fitting = homeStage && typeof homeStage.isFitting === 'function' && homeStage.isFitting();
+  const base = fpsIntervalMs > 0 ? fpsIntervalMs : 1000 / 60;
+  if (fitting) return Math.max(1000 / 60, base);
+  return Math.max(handheld ? 1000 / 30 : 1000 / 60, base);
+}
+function scheduleIdleTick() {
+  if (idleTimer) return;
+  idleTimer = setTimeout(idleTick, 100);
+}
+function idleTick() {
+  idleTimer = 0;
+  if (!loopSleeping) return;
+  if (document.hidden) { scheduleIdleTick(); return; }
+  try { pollGamepad(); } catch (e) {}
+  if (needsRender || !shouldSleepLoop()) { wakeLoop(); return; }
+  scheduleIdleTick();
+}
+function wakeLoop() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+  if (!loopStarted || !loopSleeping) return;
+  loopSleeping = false;
+  needsRender = true;
+  lastMenuRenderAt = 0;
+  menuDtAccum = 0;
+  lastTime = performance.now();
+  capNextDue = 0;
+  if (!rafId) rafId = requestAnimationFrame(loop);
+}
+function markNeedsRender() {
+  needsRender = true;
+  wakeLoop();
+}
+window.addEventListener('pointerdown', wakeLoop, { capture: true, passive: true });
+window.addEventListener('keydown', wakeLoop, { capture: true, passive: true });
+window.addEventListener('touchstart', wakeLoop, { capture: true, passive: true });
+window.addEventListener('focus', wakeLoop);
 function loop(now) {
-  requestAnimationFrame(loop);
+  loopStarted = true;
+  rafId = requestAnimationFrame(loop);
   // 切后台/失焦窗口/上下文丢失：直接挂起所有逻辑与渲染，恢复时重置帧间隔与自动画质基线
   if (document.hidden || contextLost || !windowFocused || nativeBgSuspended) { lastTime = now; capNextDue = 0; return; }
   const rawDeltaMs = now - lastTime;
@@ -5014,27 +5124,44 @@ function loop(now) {
 
   renderer.info.reset();
   if (G.state === 'menu' && homeStage) {
-    G.t += dt;
-    if (streetKitReady) ensureWorld();
-    Models.setWorldBend(0, 0, homeStage.camera);
-    Models.setDuskGlow(0);
-    updateCharacterRims(dt, true);
-    speedLines.mesh.visible = false;
-    homeStage.update(dt, { player, chaser, runnerRig, chaserRig, chaserBackup, actorShadows });
     if (!prewarmGpuDone) {
       // 预热完成前不在主画布整屏绘制（#boot-backdrop 覆盖，玩家看到的是进度页），杜绝首帧一次性编译整场景
+      if (streetKitReady) ensureWorld();
+      speedLines.mesh.visible = false;
       renderer.info.reset();
       needsRender = true;
-    } else if (bloomEnabled) {
-      postFX.render(homeStage.scene, homeStage.camera, {
-        bloom: homeStage.isFitting() ? 0.28 : 0.32,
-        danger: 0, overdrive: 0, chroma: 0, time: G.t,
-      });
+      menuDtAccum = 0;
+    } else if (menuHomeCovered()) {
+      // 设置/成就/每日/商店列表/更新面板盖住舞台时不更新不渲染，关闭后由 pointer/keydown 立即唤醒
+      needsRender = false;
+      menuDtAccum = 0;
     } else {
-      renderer.render(homeStage.scene, homeStage.camera);
+      const due = needsRender || !lastMenuRenderAt || (now - lastMenuRenderAt >= menuFrameIntervalMs() - 1.5);
+      if (due) {
+        const menuDt = Math.min(0.1, menuDtAccum + dt);
+        menuDtAccum = 0;
+        lastMenuRenderAt = now;
+        G.t += menuDt;
+        if (streetKitReady) ensureWorld();
+        Models.setWorldBend(0, 0, homeStage.camera);
+        Models.setDuskGlow(0);
+        updateCharacterRims(menuDt, true);
+        speedLines.mesh.visible = false;
+        homeStage.update(menuDt, { player, chaser, runnerRig, chaserRig, chaserBackup, actorShadows });
+        if (bloomEnabled) {
+          postFX.render(homeStage.scene, homeStage.camera, {
+            bloom: homeStage.isFitting() ? 0.28 : 0.32,
+            danger: 0, overdrive: 0, chroma: 0, time: G.t,
+          });
+        } else {
+          renderer.render(homeStage.scene, homeStage.camera);
+        }
+        lastFrameDrawCalls = renderer.info.render.calls;
+        needsRender = false;
+      } else {
+        menuDtAccum += dt;
+      }
     }
-    lastFrameDrawCalls = renderer.info.render.calls;
-    needsRender = false;
   } else {
     if (G.state !== 'pause' && G.state !== 'over' && G.state !== 'draft') {
       update(dt);
@@ -5065,7 +5192,7 @@ function loop(now) {
   }
   updateVignetteDom();
   if (typeof DirectorSys !== 'undefined') {
-    if (inRunNow || G.state === 'menu') DirectorSys.updateVisuals(dt);
+    if (inRunNow || (G.state === 'menu' && !menuHomeCovered())) DirectorSys.updateVisuals(dt);
     else {
       visualUiAccum += dt;
       if (visualUiAccum >= 0.2) { DirectorSys.updateVisuals(visualUiAccum); visualUiAccum = 0; }
@@ -5073,6 +5200,11 @@ function loop(now) {
   }
   pollGamepad();
   updatePerfHud(rawDeltaMs);
+  if (!needsRender && shouldSleepLoop()) {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    loopSleeping = true;
+    scheduleIdleTick();
+  }
 }
 
 /* ---------- 导演模式宿主桥接 / 手柄 / 调试桥 ---------- */
@@ -5156,7 +5288,7 @@ if (typeof DirectorSys !== 'undefined') {
     ring: (x, y, z, color, radius, life) => landingRings.spawn(x, y, z, color, radius, life),
     clearActiveTouch: () => { activeTouch = null; },
     resetLastTime: () => { lastTime = performance.now(); },
-    setNeedsRender: () => { needsRender = true; },
+    setNeedsRender: () => { markNeedsRender(); },
     gravity: () => GRAVITY,
     isTruck: type => Boolean(TRUCK_TYPES[type]),
     isChallenge: () => challengeState.active,
@@ -5165,7 +5297,7 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.8.3',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.0',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
   flushSave: flushAllSaves,
 };

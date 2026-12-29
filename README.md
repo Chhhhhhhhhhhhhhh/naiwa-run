@@ -4,9 +4,9 @@
 
 **放学别走！躲过热梗障碍，甩开豆包老师，一路狂奔到天黑！**
 
-一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页！
+一款打开浏览器或装进电脑/手机就能玩的 **3D 热梗跑酷**：奶瓶引导、货车上房连跳、3000 米狂暴追逐、连击心流倍率、奶瓶雨狂欢、老师扔粉笔、奶瓶商店与 3D 试衣间、60 项热梗成就、一键战绩海报与同种子好友挑战；**v1.7.0 导演狂欢版**带来 6 种随机街道异变、三选一梗祝福与组合进化、3 种主动梗技能、最佳影子同屏竞速与每日导演单；**v1.8.0 流畅度大版本**专攻全平台帧率稳定与温控：四档画质、三档帧率、按材质隔离的离线级真预热、奶瓶实例化合批、离线量化 GLB、零假就绪诚实进度、Android 返回键与断点续传、网页更新绝不自动跳页；**v1.9.0 全链路性能强化版**再补齐弹窗/暂停零渲染休眠、GLB 首屏提前预取、街景/建筑/树影实例化合批、角色 GLB 量化、自托管字体与配音延后加载！
 
-[![版本](https://img.shields.io/badge/版本-v1.8.3-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
+[![版本](https://img.shields.io/badge/版本-v1.9.0-ffcf3f?style=for-the-badge&logo=github&logoColor=black)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases)
 [![在线试玩](https://img.shields.io/badge/🚀_立即开跑-网页在线试玩-5ec8f2?style=for-the-badge)](https://chhhhhhhhhhhhhhh.github.io/naiwa-run/)
 [![官方网站](https://img.shields.io/badge/🏠_官方网站-放学黑板报官网-ffcf3f?style=for-the-badge)](https://waitaoxiao985.github.io/naiwa-run-official/)
 [![下载](https://img.shields.io/badge/📦_双端下载-Windows_exe_·_Android_APK-ff6b4a?style=for-the-badge)](https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/latest)
@@ -44,6 +44,27 @@
 | ![连击心流](screenshots/09-combo-flow.png) | ![奶瓶雨奖励关](screenshots/10-bottle-rain.png) |
 | **⚠️ 3000m 狂暴期：豆包老师扔粉笔** | **📸 一键生成战绩海报** |
 | ![老师扔粉笔](screenshots/11-chalk-overdrive.png) | ![战绩海报](screenshots/12-poster-share.png) |
+
+---
+
+<a id="v190-perf"></a>
+
+## ⚡ v1.9.0 全链路性能强化版（弹窗休眠 / 街景实例化 / 角色量化 / 自托管字体）
+
+不改玩法数值、赛道随机数顺序、碰撞判定与同种子路线，专攻 v1.8.3 静态审计后剩余的渲染空转、启动等待与 Draw Call 大头：
+
+| 方向 | v1.9.0 做法 | 实测/效果 |
+| :--- | :--- | :--- |
+| **弹窗/暂停不再空转** | 新增 `menuHomeCovered()` + 循环休眠/唤醒：设置、成就、每日、商店列表、更新面板、海报盖住首页舞台时不更新不渲染；试衣间/手机 3D 预览仍正常渲染；暂停、结算、祝福抽卡期间停掉 rAF，仅保留 100ms 手柄轮询，点击/按键/恢复立即唤醒；菜单在手机降为 30fps、高刷屏最高 60fps | 设置弹窗遮挡与暂停态实测 **0 次渲染**；关闭/恢复后立即重绘；手机菜单功耗与发热明显下降 |
+| **GLB 首屏提前预取** | 新增 `preload-glb.js` 放到 `<head>` 最前（早于 three.js / models.js 等约 700KB 脚本解析）并发拉取 5 个 GLB；`boot.js` 只负责 UI 交接与按需加载 `game.js`；`package.json` 打包清单与 `scripts/sync-mobile.mjs` 同步纳入 | 本地回归首包请求发起 **40–50ms**，早于 `vendor/three.min.js`（约 80–90ms）；冷启动不再等脚本解析完才下载模型 |
+| **预热 GPU 自适应时间预算** | 预热 GPU 阶段由「每帧固定 1 批」改为「至少 1 批、最多 6 批且总耗时 ≤4.5ms」：快机一帧多预热几批，慢机单批超预算即停，保留防冻结语义；加载期跳过首页舞台更新 | 快机 `bootReady` 少等数十帧；加载页与预热不再双 rAF 抢主线程 |
+| **街景/建筑/树影实例化合批** | `Models.sceneryBatchRoot` 把同 key 原型拆成按几何/材质的 `InstancedMesh`（建筑主体+招牌+悬挑牌+庭院裙边、树+接触阴影、巷子、背景楼、长椅、花坛、斑马线、门架、可实例化地标）；保留远近 LOD 几何切换、farHide 招牌隐藏与 proxy 池复用；`?nobatch=1` 可随时回退对照 | 200m 场景实测 Draw Call **225 → 98（-56%）**；冻结同距离画面逐像素对比：平均差 0.98/255，仅 0.54% 像素差 >16，肉眼一致 |
+| **角色 GLB 离线量化** | `scripts/optimize-models.mjs` 扩展到两个蒙皮角色：POSITION/NORMAL/TEXCOORD 量化 + WEIGHTS 8bit；把原始局部包围盒写入场景 `extras.naiwaBounds`，运行时 `riggedCharacter()` 用它还原身高/落地，避免归一化几何导致角色放大；动画、骨骼、IBM、节点名全部校验保留 | 豆包老师 **1,141,116 → 772,048 bytes（-32.34%）**，奶娃 **717,384 → 520,028 bytes（-27.51%）**；5 个 GLB 合计 **5,172,376 → 4,605,952 bytes（-10.95%）**；`--check` 全过 |
+| **启动 CPU 细节** | 顶点色线性→sRGB 改 256 项字节查表（替代 10 万+顶点逐通道 `Math.pow`）；反量化/发光属性读取改直读 typed array 并正确处理 GLB 交错缓冲（`byteStride`/`offset`）；离线量化避免重复计算 | 街景安装阶段减少逐顶点数学与属性访问开销；修正交错读取后性能与旧版持平、视觉逐像素一致 |
+| **配音延后加载** | 25 条离线配音不再在脚本加载时抢启动带宽：`naiwa-boot-ready` 后空闲才 `prefetchVoices()`；首次点击仅预解码 `start`，其余 24 条在 `playVoice()` 首次使用时按需解码 | 启动期少 25 个并发请求，不再与 5 个 GLB 抢带宽；首次开跑语音仍零等待 |
+| **自托管站酷快乐体** | 子集化 `ZCOOL KuaiLe`（182KB woff2，覆盖游戏全部中文文案）放 `assets/fonts/` 并附 OFL 许可；移除 Google Fonts 外链与 CSP 外部字体域，`<head>` 预加载本地字体 | 国内网络不再受 Google Fonts 阻塞/晚到影响；3D 招牌字体一次到位，无晚到重绘抖动 |
+
+新增 Playwright 专项回归 `tests/browser/perf-optimizations.spec.mjs`（8 组硬断言：GLB 提前预取、角色量化与身高、自托管字体、配音延后、弹窗零渲染、暂停休眠恢复、街景实例化、实例化/关闭实例化 Draw Call 对比），已注册进 `scripts/run-browser-tests.mjs` 纳入 CI 必过门禁；`npm test` 115 项保持全绿。
 
 ---
 
@@ -102,8 +123,8 @@
 
 ### 2. 离线量化 GLB 与「真预热 + 诚实进度」
 
-- **离线模型量化压缩（已提交静态产物，运行时零解码器、零构建）**：`street-kit.glb`、`obstacle-kit.glb`、`thanos-obstacle.glb` 经 `scripts/optimize-models.mjs` 仅做 `dedup` 与 `quantize`（`KHR_mesh_quantization`），合计体积 **4,979,324 → 3,313,876 bytes（-33.45%，省约 1.59 MiB）**；节点名、网格数、三角形数完全一致，`node scripts/optimize-models.mjs --check` 可随时校验。运行时解析后一次 CPU 反量化回标准局部坐标 Float32 并合并共享材质（格子铁箱、快递箱、弹垫、皮肤饰品与道具原型合批），角色与主模型 GLB 原样保留。
-- **t≈0 并行拉取 + 按材质隔离真预热**：`boot.js` 在页面脚本最早阶段即并发 `fetch` 全部 5 个 GLB 存为内存缓冲，`GLTFLoader.parse` 直接消费不再串行排队（不再受外部 Google Fonts 样式表阻塞）；字体延后至空闲加载。GPU 预热阶段把池对象、奶瓶实例化变体、路灯黄昏 Shader、角色蒙皮与后处理 Shader **按材质逐个隔离到小场景**（灯光数量与雾参数与真实场景完全一致，确保 program cache key 相同），**每帧只跑 ≤2 个材质的小批**，让 ANGLE 并行编译跨 rAF 帧铺开，不整屏提前渲染未编译场景。完成后非 Bloom 档立即释放后处理 RenderTarget 显存（保留已编译 program 缓存），切档或自动升档不再触发编译尖峰。
+- **离线模型量化压缩（已提交静态产物，运行时零解码器、零构建）**：`street-kit.glb`、`obstacle-kit.glb`、`thanos-obstacle.glb` 经 `scripts/optimize-models.mjs` 做 `dedup` 与 `quantize`（`KHR_mesh_quantization`），合计体积 **4,979,324 → 3,313,876 bytes（-33.45%，省约 1.59 MiB）**；节点名、网格数、三角形数完全一致，`node scripts/optimize-models.mjs --check` 可随时校验。运行时解析后一次 CPU 反量化回标准局部坐标 Float32 并合并共享材质（格子铁箱、快递箱、弹垫、皮肤饰品与道具原型合批）。**v1.9.0 起两个蒙皮角色 GLB 也已离线量化**（原始包围盒写入 `extras.naiwaBounds`，运行时用于身高/落地适配），5 个 GLB 合计再省 566,424 bytes。
+- **t≈0 并行拉取 + 按材质隔离真预热**：v1.9.0 起由 `<head>` 最前的 `preload-glb.js` 在任何大脚本解析前即并发 `fetch` 全部 5 个 GLB 存为内存缓冲，`GLTFLoader.parse` 直接消费不再串行排队；`boot.js` 只做 UI 交接。GPU 预热阶段把池对象、奶瓶实例化变体、路灯黄昏 Shader、角色蒙皮与后处理 Shader **按材质逐个隔离到小场景**（灯光数量与雾参数与真实场景完全一致，确保 program cache key 相同），每批 ≤2 个材质；v1.9.0 改为每帧至少 1 批、最多 6 批且总耗时 ≤4.5ms 的自适应预算，让 ANGLE 并行编译跨 rAF 帧铺开。完成后非 Bloom 档立即释放后处理 RenderTarget 显存（保留已编译 program 缓存），切档或自动升档不再触发编译尖峰。
 - **零假就绪窗口**：`#btn-start` 初始即 `disabled`，在 `bootReady` 之前全程显示真实百分比与阶段文案（`加载中 xx%`），只有全部资产与 GPU 预热完成后才变成可点的「开跑」。实测 `v1.7.0` 按钮在脚本交接时就会亮成「开跑」可点、点了又被弹回，产生数秒级假就绪窗口；v1.8.0 将其彻底归零。
 
 ### 3. 奶瓶实例化合批、克隆引用与泄漏根治
@@ -390,6 +411,7 @@ python -m http.server 8080
 | `mode` | `?mode=classic` / `?mode=director` | 显式指定本局模式（`seed` 挑战链接始终优先强制经典规则） |
 | `perf` | `?perf=1` | 临时打开左上角性能监控浮层（FPS / P95 / 跨 pass Draw Call / 内部分辨率） |
 | `shaderdebug` | `?shaderdebug=1` | 开发排障：打开 three.js 同步 Shader 编译/链接日志校验（平时默认关闭以加速启动） |
+| `nobatch` | `?nobatch=1` | 性能对照排障：关闭街景/建筑/树影 `InstancedMesh` 合批，回退到逐 Mesh 渲染 |
 
 **安装包构建与测试命令**（Node 24；安卓需 JDK 21 与 Android SDK 37）：
 
@@ -398,9 +420,9 @@ npm install
 npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更新/安卓契约/官网静态测试
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
 node --test website/tests/site-smoke.mjs # 官网静态测试（CI verify 同样执行）
-node scripts/run-browser-tests.mjs       # Playwright：导演 40 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组 + 模型自愈 4 项
-npm run sync:version -- --tag v1.8.3     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.8.3 --check   # 校验所有版本与 ?v= 引用一致（CI 必过项）
+node scripts/run-browser-tests.mjs       # Playwright：导演 40 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组 + 模型自愈 4 项 + v1.9.0 性能 8 组
+npm run sync:version -- --tag v1.9.0     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.9.0 --check   # 校验版本文件一致（CI 必过项；?v= 需同步手动更新）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）
@@ -417,16 +439,17 @@ npm run cap:sync              # 复制网页资源到 mobile-dist、cap sync 并
 
 - **渲染**：three.js r128 + GLTFLoader（本地 `vendor/` 内置，无需外网 CDN）；骨骼 GLB 角色 + Blender 街景组件 + 程序化道具模型；可选 Bloom 辉光后处理与专属边缘光 Shader。
 - **音频**：WebAudio 实时合成多轨电音 BGM（狂暴自动变速、带空间回声）与清脆音效；edge-tts 预生成离线中文配音（`assets/voice/`），断网也能有梗有声。
-- **前端**：原生 HTML / CSS / JavaScript，字体使用 ZCOOL KuaiLe（加载失败自动回退系统字体），纯静态可部署到 GitHub Pages。
+- **前端**：原生 HTML / CSS / JavaScript，字体使用自托管 ZCOOL KuaiLe 子集（`assets/fonts/`，OFL 许可，加载失败自动回退系统字体），纯静态可部署到 GitHub Pages。
 
 ```text
 index.html        页面入口、HUD、连击/挑战角标、菜单/商店/成就/海报/结算弹窗、画质/帧率设置项与性能 HUD 容器
-boot.js           t≈0 并行 GLB 预取、诚实百分比进度与「开跑」解锁控制、字体空闲加载、软渲染兼容入口
-game.js           状态机、相位网格限帧主循环、物理碰撞、种子生成、奶瓶实例化与池管理、材质隔离真预热、原生生命周期/返回键桥
+preload-glb.js    <head> 最前的 GLB 并行预取（早于全部大脚本解析，失败项交由 game.js 绕缓存重试）
+boot.js           诚实百分比进度与「开跑」解锁控制、按需加载 game.js、软渲染兼容入口
+game.js           状态机、相位网格限帧/弹窗休眠主循环、物理碰撞、种子生成、奶瓶实例化与池管理、材质隔离真预热、原生生命周期/返回键桥
 shop.js           奶瓶商店（购买/升级、消耗品携带、装扮特权数据与 3D 试衣间交互）
 achievements.js   60 项热梗成就、10 阶段位、图鉴与浮动解锁队列
 audio.js          WebAudio 合成音效、BGM 调度、语音解码播放与多控件音量同步
-models.js         程序化模型、GLB 量化反量化烘焙与共享材质合并、非枚举克隆引用重绑、懒分配后处理与天气/树林实例化
+models.js         程序化模型、GLB 量化反量化烘焙与共享材质合并、街景/建筑/树影 InstancedMesh 合批、非枚举克隆引用重绑、懒分配后处理与天气/树林实例化
 home-stage.js     首页动态舞台与商店 3D 试衣间镜头系统
 style.css         视觉样式、动画、海报弹窗与全尺寸移动端适配
 director-core.js  v1.7.0 导演玩法纯函数核心（事件调度/6事件晶格/技能/祝福/每日任务，零 DOM 依赖）
@@ -444,7 +467,7 @@ website/          v1.7.0 官方网站静态源码（放学黑板报风格，双�
 scripts/          版本同步、GLB 离线量化(optimize-models)、独立性能基准(benchmark-perf)、安卓同步、更新清单、原子发布与测试脚本
 tests/            Node 单测、安卓契约、Playwright 浏览器实测与打包/模拟器冒烟脚本
 .github/workflows/release-packages.yml  Windows + Android 云端构建、冒烟、原子发版流水线
-assets/           GLB 模型、海报素材与 voice/ 离线配音
+assets/           GLB 模型、自托管 ZCOOL KuaiLe 字体子集（fonts/）、海报素材与 voice/ 离线配音
 tools/            Blender 建模、骨骼动画、导出与语音生成脚本
 vendor/           three.js r128 与 GLTFLoader
 screenshots/      实机截图

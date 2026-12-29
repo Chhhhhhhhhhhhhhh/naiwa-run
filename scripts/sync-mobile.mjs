@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export const MOBILE_ROOT_FILES = [
-  'index.html', 'style.css', 'boot.js', 'game.js', 'models.js', 'home-stage.js',
+  'index.html', 'style.css', 'preload-glb.js', 'boot.js', 'game.js', 'models.js', 'home-stage.js',
   'audio.js', 'achievements.js', 'shop.js', 'director-core.js', 'track-safety.js',
   'save-system.js', 'version.js', 'platform.js', 'director.js', 'update-client.js', 'perf-policy.js',
   'version.json',

@@ -21,6 +21,14 @@ const Models = (() => {
     gradientMap.needsUpdate = true;
     return gradientMap;
   }
+  // 统一读取普通 / 交错（InterleavedBufferAttribute）顶点属性：GLB 量化后常带 byteStride=20 的交错缓冲，
+  // 直接按 attr.array[i*itemSize] 读会踩到相邻属性；必须使用 data.stride + offset。
+  function attrReader(attr) {
+    if (attr && attr.isInterleavedBufferAttribute) {
+      return { array: attr.data.array, stride: attr.data.stride, offset: attr.offset };
+    }
+    return { array: attr.array, stride: attr.itemSize, offset: 0 };
+  }
   const worldBendUniform = { value: new THREE.Vector2(0, 0) };
   const bendViewMatUniform = { value: new THREE.Matrix4() };
   const windTimeUniform = { value: 0 };
@@ -375,8 +383,11 @@ const Models = (() => {
         : 1;
       const pSignedNorm = pDenom === 32767 || pDenom === 127;
       const pArr = new Float32Array(pos.count * 3);
+      const pRead = attrReader(pos);
+      const pArrBuf = pRead.array, pStride = pRead.stride, pOff = pRead.offset;
       for (let i = 0; i < pos.count; i++) {
-        let px = pos.getX(i) / pDenom, py = pos.getY(i) / pDenom, pz = pos.getZ(i) / pDenom;
+        const pi = i * pStride + pOff;
+        let px = pArrBuf[pi] / pDenom, py = pArrBuf[pi + 1] / pDenom, pz = pArrBuf[pi + 2] / pDenom;
         if (pSignedNorm) { if (px < -1) px = -1; if (py < -1) py = -1; if (pz < -1) pz = -1; }
         v.set(px, py, pz).applyMatrix4(rel);
         pArr[i * 3] = v.x; pArr[i * 3 + 1] = v.y; pArr[i * 3 + 2] = v.z;
@@ -385,17 +396,25 @@ const Models = (() => {
       const norm = node.geometry.getAttribute('normal');
       if (norm) {
         const nArr = new Float32Array(norm.count * 3);
+        const nRead = attrReader(norm);
+        const nRaw = nRead.array, nStride = nRead.stride, nOff = nRead.offset;
         for (let i = 0; i < norm.count; i++) {
-          v.set(norm.getX(i), norm.getY(i), norm.getZ(i)).applyMatrix3(normalMat).normalize();
+          const ni = i * nStride + nOff;
+          v.set(nRaw[ni], nRaw[ni + 1], nRaw[ni + 2]).applyMatrix3(normalMat).normalize();
           nArr[i * 3] = v.x; nArr[i * 3 + 1] = v.y; nArr[i * 3 + 2] = v.z;
         }
         node.geometry.setAttribute('normal', new THREE.BufferAttribute(nArr, 3));
       }
       const uv = node.geometry.getAttribute('uv');
       if (uv && !(uv.array instanceof Float32Array)) {
-        const us = uv.normalized ? (uv.array instanceof Uint16Array ? 65535 : 255) : 1;
+        const uvRead = attrReader(uv);
+        const uvRaw = uvRead.array, uvStride = uvRead.stride, uvOff = uvRead.offset;
+        const us = uv.normalized ? (uvRaw instanceof Uint16Array ? 65535 : 255) : 1;
         const uArr = new Float32Array(uv.count * 2);
-        for (let i = 0; i < uv.count; i++) { uArr[i * 2] = uv.getX(i) / us; uArr[i * 2 + 1] = uv.getY(i) / us; }
+        for (let i = 0; i < uv.count; i++) {
+          const ui = i * uvStride + uvOff;
+          uArr[i * 2] = uvRaw[ui] / us; uArr[i * 2 + 1] = uvRaw[ui + 1] / us;
+        }
         node.geometry.setAttribute('uv', new THREE.BufferAttribute(uArr, 2));
       }
       // 反量化变换烘焙进顶点后，将节点及父链中间 Group 的变换归一为单位矩阵，恢复原 GLB 的单位变换层级
@@ -418,10 +437,38 @@ const Models = (() => {
     material.userData.sharedMaterial = true;
     const paint = new THREE.Color();
     const oldMats = new Set();
+    // Uint8 顶点色只有 256 个可能值：预计算一次线性→sRGB 字节查表，避免街景 10 万+顶点逐通道 Math.pow。
+    let srgbByteLut = null;
+    const getSrgbByteLut = () => {
+      if (srgbByteLut) return srgbByteLut;
+      srgbByteLut = new Uint8Array(256);
+      for (let v = 0; v < 256; v++) {
+        const lin = v / 255;
+        const srgb = lin < 0.0031308 ? 12.92 * lin : 1.055 * Math.pow(lin, 0.41666) - 0.055;
+        srgbByteLut[v] = srgb * 255; // 与 Uint8Array 赋值截断语义一致
+      }
+      return srgbByteLut;
+    };
     source.traverse(node => {
       if (!node.isMesh) return;
       const attribute = node.geometry.getAttribute('color');
       if (!attribute) return;
+      const arr = attribute.array;
+      if (attribute.normalized && (arr instanceof Uint8Array) && (attribute.itemSize === 3 || attribute.itemSize === 4)) {
+        const lut = getSrgbByteLut();
+        const read = attrReader(attribute);
+        const buf = read.array, stride = read.stride, offset = read.offset;
+        for (let i = 0, base = offset; i < attribute.count; i++, base += stride) {
+          buf[base] = lut[buf[base]];
+          buf[base + 1] = lut[buf[base + 1]];
+          buf[base + 2] = lut[buf[base + 2]];
+        }
+        attribute.needsUpdate = true;
+        if (node.material && node.material !== material) oldMats.add(node.material);
+        node.material = material;
+        node.userData.sharedAsset = true;
+        return;
+      }
       // Match the current renderer's color encoding while keeping standard linear colors in the GLB.
       const scale = attribute.normalized ? (attribute.array instanceof Uint16Array ? 65535 : 255) : 1;
       for (let i = 0; i < attribute.count; i++) {
@@ -453,11 +500,16 @@ const Models = (() => {
     const scale = colAttr.normalized ? (colAttr.array instanceof Uint16Array ? 65535 : 255) : 1;
     const glow = new Float32Array(posAttr.count);
     const isLamp = node.name === 'StreetLamp';
+    const colRead = attrReader(colAttr), posRead = attrReader(posAttr);
+    const colRaw = colRead.array, posRaw = posRead.array;
+    const colStride = colRead.stride, colOff = colRead.offset;
+    const posStride = posRead.stride, posOff = posRead.offset;
     for (let i = 0; i < posAttr.count; i++) {
-      const r = colAttr.getX(i) / scale;
-      const g = colAttr.getY(i) / scale;
-      const b = colAttr.getZ(i) / scale;
-      const x = posAttr.getX(i), y = posAttr.getY(i), z = posAttr.getZ(i);
+      const ci = i * colStride + colOff, pi = i * posStride + posOff;
+      const r = colRaw[ci] / scale;
+      const g = colRaw[ci + 1] / scale;
+      const b = colRaw[ci + 2] / scale;
+      const x = posRaw[pi], y = posRaw[pi + 1], z = posRaw[pi + 2];
       if (isLamp) {
         if (y > 3.52 && r > 0.90 && g > 0.82 && b > 0.62) glow[i] = 1.0;
         continue;
@@ -558,6 +610,10 @@ const Models = (() => {
     return instance;
   }
   function setStreetDetail(root, far) {
+    if (root && root.userData && root.userData.sceneryInstanced) {
+      root.userData.sceneryFar = Boolean(far);
+      return;
+    }
     const body = root.isMesh ? root : root.children[0];
     const name = body?.userData.streetModel;
     if (name) body.geometry = streetKit.get(far ? name + 'Far' : name).geometry;
@@ -761,6 +817,158 @@ const Models = (() => {
       root.add(new THREE.Mesh(geometry, applyWorldBend(new Material({ vertexColors: true }))));
     }
     return root;
+  }
+
+  /* ---------- 街景实例化合批：同 key 原型拆成按几何/材质的 InstancedMesh，重复街景只占固定几次 Draw ---------- */
+  const SCENERY_BATCH_CAP = 96;
+  const sceneryBatchEnabled = typeof location === 'undefined' || !/[?&]nobatch=1/.test(location.search);
+  const sceneryBatchRoot = new THREE.Group();
+  sceneryBatchRoot.name = 'sceneryBatches';
+  sceneryBatchRoot.matrixAutoUpdate = false;
+  const sceneryBatches = new Map();
+  const sceneryBatchTmp = new THREE.Matrix4();
+
+  function createSceneryBatch(key, root) {
+    root.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const hiddenSet = new Set();
+    const farHide = root.userData && root.userData.farHide;
+    if (Array.isArray(farHide)) {
+      for (const node of farHide) {
+        if (node && typeof node.traverse === 'function') node.traverse(m => hiddenSet.add(m));
+      }
+    }
+    const parts = [];
+    let unsupported = false;
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      if (mesh.isSkinnedMesh || mesh.isInstancedMesh || !mesh.geometry || !mesh.material ||
+          Array.isArray(mesh.material) || mesh.material.isShaderMaterial) {
+        unsupported = true;
+        return;
+      }
+      let farGeometry = null;
+      const modelName = mesh.userData && mesh.userData.streetModel;
+      if (modelName) {
+        const farSrc = streetKit.get(modelName + 'Far');
+        if (farSrc && farSrc.geometry && farSrc.geometry !== mesh.geometry) farGeometry = farSrc.geometry;
+      }
+      parts.push({
+        geometry: mesh.geometry,
+        farGeometry,
+        material: mesh.material,
+        localMatrix: new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld),
+        farHide: hiddenSet.has(mesh),
+        duskFx: Boolean(mesh.userData && mesh.userData.lampDuskFx),
+        renderOrder: mesh.renderOrder || 0,
+        near: null,
+        far: null,
+        nearCount: 0,
+        farCount: 0,
+      });
+    });
+    if (unsupported || !parts.length) return null;
+    const group = new THREE.Group();
+    group.name = 'sceneryBatch:' + key;
+    sceneryBatchRoot.add(group);
+    const makeIM = (geo, mat, renderOrder) => {
+      const im = new THREE.InstancedMesh(geo, mat, SCENERY_BATCH_CAP);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      im.count = 0;
+      im.visible = false;
+      im.renderOrder = renderOrder;
+      im.userData.sharedAsset = true;
+      group.add(im);
+      return im;
+    };
+    for (const p of parts) {
+      p.near = makeIM(p.geometry, p.material, p.renderOrder);
+      p.far = p.farGeometry && !p.farHide ? makeIM(p.farGeometry, p.material, p.renderOrder) : null;
+    }
+    return {
+      key,
+      parts,
+      instances: new Set(),
+      tail: (root.userData && root.userData.sceneryTail) || 0,
+      drawn: false,
+      group,
+    };
+  }
+
+  function acquireSceneryProxy(key, factory) {
+    if (!sceneryBatchEnabled || !streetKit.size || !key || typeof factory !== 'function') return null;
+    let batch = sceneryBatches.get(key);
+    if (batch === undefined) {
+      let proto = null;
+      try { proto = factory(); } catch (e) { proto = null; }
+      batch = proto ? createSceneryBatch(key, proto) : null;
+      sceneryBatches.set(key, batch);
+    }
+    if (!batch) return null;
+    const proxy = new THREE.Object3D();
+    proxy.userData.sceneryInstanced = true;
+    proxy.userData.batchKey = key;
+    proxy.userData.sceneryFar = false;
+    proxy.userData.sceneryTail = batch.tail;
+    batch.instances.add(proxy);
+    return proxy;
+  }
+
+  function releaseSceneryProxy(proxy) {
+    if (!proxy || !proxy.userData || !proxy.userData.sceneryInstanced) return false;
+    const batch = sceneryBatches.get(proxy.userData.batchKey);
+    if (batch) batch.instances.delete(proxy);
+    return true;
+  }
+
+  function activateSceneryProxy(proxy) {
+    if (!proxy || !proxy.userData || !proxy.userData.sceneryInstanced) return false;
+    const batch = sceneryBatches.get(proxy.userData.batchKey);
+    if (batch) batch.instances.add(proxy);
+    return Boolean(batch);
+  }
+
+  function setBatchCount(im, count) {
+    if (!im) return;
+    if (im.count !== count) im.count = count;
+    im.visible = count > 0;
+    if (count > 0) im.instanceMatrix.needsUpdate = true;
+  }
+
+  function syncSceneryBatches() {
+    for (const batch of sceneryBatches.values()) {
+      if (!batch) continue;
+      if (!batch.instances.size) {
+        if (batch.drawn) {
+          for (const p of batch.parts) { setBatchCount(p.near, 0); if (p.far) setBatchCount(p.far, 0); }
+          batch.drawn = false;
+        }
+        continue;
+      }
+      batch.drawn = true;
+      for (const p of batch.parts) { p.nearCount = 0; p.farCount = 0; }
+      for (const proxy of batch.instances) {
+        if (!proxy.visible) continue;
+        proxy.updateMatrix();
+        const far = Boolean(proxy.userData.sceneryFar);
+        for (const p of batch.parts) {
+          if (far && p.farHide) continue;
+          if (p.duskFx && duskGlowUniform.value <= 0.01) continue;
+          const useFar = far && p.far;
+          const im = useFar ? p.far : p.near;
+          const idx = useFar ? p.farCount : p.nearCount;
+          if (idx >= SCENERY_BATCH_CAP) continue;
+          sceneryBatchTmp.multiplyMatrices(proxy.matrix, p.localMatrix);
+          im.setMatrixAt(idx, sceneryBatchTmp);
+          if (useFar) p.farCount++; else p.nearCount++;
+        }
+      }
+      for (const p of batch.parts) {
+        setBatchCount(p.near, p.nearCount);
+        if (p.far) setBatchCount(p.far, p.farCount);
+      }
+    }
   }
 
   let shadowTextures = null;
@@ -4659,5 +4867,6 @@ const Models = (() => {
     coinRenderSpec, powderRenderSpec, mergeGroupMeshesByMaterial,
     applyCharacterShader, shieldDome, speedLines,
     particleSystem, landingRings, ribbonTrail, ambientWeather, outskirtForest,
+    sceneryBatchRoot, acquireSceneryProxy, activateSceneryProxy, releaseSceneryProxy, syncSceneryBatches,
     T, L, P, Basic };
 })();

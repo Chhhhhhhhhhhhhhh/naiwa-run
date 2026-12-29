@@ -1,52 +1,6 @@
 (() => {
-  const fontLink = document.getElementById('font-zcool');
-  const enableFont = () => { if (fontLink) fontLink.media = 'all'; };
-  // 站酷字体来自境外 Google Fonts，推迟到空闲阶段加载，避免阻塞首屏与 5 个核心 GLB 的并行下载（字体就绪后 3D 招牌原地重绘）
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(enableFont, { timeout: 1600 });
-  else setTimeout(enableFont, 1200);
-
-  // 脚本一执行立即并行预取全部 5 个 GLB 的 ArrayBuffer，不等 game.js 顶层执行与首帧长任务结束。
-  // game.js 通过 GLTFLoader.parse(buffer) 直接消费，失败项自动退回 GLTFLoader.load 重试。
-  const GLB_URLS = [
-    'assets/naiwa-runner.glb',
-    'assets/doubao-teacher.glb',
-    'assets/street-kit.glb',
-    'assets/obstacle-kit.glb',
-    'assets/thanos-obstacle.glb',
-  ];
-  const glbFetchMap = Object.create(null);
-  const glbFetchMeta = Object.create(null);
-  for (const url of GLB_URLS) {
-    const t0 = performance.now();
-    glbFetchMeta[url] = { startMs: t0, endMs: 0, ok: false };
-    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const abortTimer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 15000) : 0;
-    // 用 no-cache 走 ETag 条件校验：既保留 304 省流量，又避免坏缓存/旧 404 被 force-cache 永久复用
-    glbFetchMap[url] = fetch(url, {
-      credentials: 'same-origin',
-      cache: 'no-cache',
-      signal: ctrl ? ctrl.signal : undefined,
-    })
-      .then(r => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.arrayBuffer();
-      })
-      .then(buf => {
-        if (abortTimer) clearTimeout(abortTimer);
-        glbFetchMeta[url].endMs = performance.now();
-        glbFetchMeta[url].ok = true;
-        return buf;
-      })
-      .catch(err => {
-        if (abortTimer) clearTimeout(abortTimer);
-        glbFetchMeta[url].endMs = performance.now();
-        glbFetchMeta[url].error = String((err && err.message) || err);
-        delete glbFetchMap[url]; // 失败项交由 game.js 自动绕过缓存重试
-        return null;
-      });
-  }
-  window.__naiwaGlbFetch = glbFetchMap;
-  window.__naiwaGlbFetchMeta = glbFetchMeta;
+  // 5 个 GLB 的并行预取已由 <head> 最前面的 preload-glb.js 提前启动（早于本脚本与全部大脚本解析）；
+  // 这里只负责首屏 UI 交接与按需加载 game.js，不再占用关键路径。
 
   const button = document.getElementById('btn-start');
   const label = document.getElementById('start-label');
@@ -178,7 +132,7 @@
 
   const preloadGame = document.querySelector('link[rel="preload"][href^="game.js"]');
   const game = document.createElement('script');
-  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.8.3';
+  game.src = preloadGame?.getAttribute('href') || 'game.js?v=1.9.0';
   game.onload = () => {
     if (!document.documentElement.classList.contains('game-mounted')) {
       showRetry();

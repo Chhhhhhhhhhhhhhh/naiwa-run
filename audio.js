@@ -125,16 +125,29 @@ const AudioSys = (() => {
     prefetchVoices() {
       if (this.voicesFetched) return;
       this.voicesFetched = true;
-      for (const [key, url] of Object.entries(VOICE_FILES)) {
-        fetch(url)
-          .then(res => (res.ok ? res.arrayBuffer() : null))
-          .then(buf => {
-            if (!buf) return;
+      for (const key of Object.keys(VOICE_FILES)) this.loadVoiceRaw(key);
+    },
+
+    loadVoiceRaw(key) {
+      if (this.voiceRaw[key]) return Promise.resolve(this.voiceRaw[key]);
+      if (!this.voiceRawPending) this.voiceRawPending = Object.create(null);
+      if (this.voiceRawPending[key]) return this.voiceRawPending[key];
+      const url = VOICE_FILES[key];
+      if (!url) return Promise.resolve(null);
+      const pending = fetch(url)
+        .then(res => (res.ok ? res.arrayBuffer() : null))
+        .then(buf => {
+          if (buf) {
             this.voiceRaw[key] = buf;
-            if (this.ctx) this.decodeVoice(key);
-          })
-          .catch(() => {});
-      }
+            // 只预解码开跑语音；其余 24 条按需在 playVoice() 首次使用时解码，避免首次点击一次性 decode 全部
+            if (this.ctx && key === 'start') this.decodeVoice(key);
+          }
+          return buf;
+        })
+        .catch(() => null)
+        .finally(() => { if (this.voiceRawPending) this.voiceRawPending[key] = null; });
+      this.voiceRawPending[key] = pending;
+      return pending;
     },
 
     decodeVoice(key) {
@@ -142,7 +155,9 @@ const AudioSys = (() => {
       if (!this.ctx) return Promise.resolve(null);
       if (this.voiceDecoding[key]) return this.voiceDecoding[key];
       const raw = this.voiceRaw[key];
-      if (!raw) return Promise.resolve(null);
+      if (!raw) {
+        return this.loadVoiceRaw(key).then(buf => (buf ? this.decodeVoice(key) : null));
+      }
       this.voiceDecoding[key] = this.ctx.decodeAudioData(raw.slice(0))
         .then(decoded => {
           this.voiceClips[key] = trimClip(decoded);
@@ -157,7 +172,7 @@ const AudioSys = (() => {
       this.prefetchVoices();
       if (this.ctx) {
         this.resume();
-        for (const key of Object.keys(this.voiceRaw)) this.decodeVoice(key);
+        this.decodeVoice('start');
         return;
       }
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -206,7 +221,7 @@ const AudioSys = (() => {
         this.noiseBuf = noiseBuf;
 
         this.resume();
-        for (const key of Object.keys(this.voiceRaw)) this.decodeVoice(key);
+        this.decodeVoice('start');
         this.startBGM();
       } catch (e) {
         if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
@@ -966,8 +981,20 @@ const AudioSys = (() => {
     },
   };
 
-  // 页面加载即开始拉取离线配音，点击开跑时可零等待解码。
-  sys.prefetchVoices();
+  // 离线配音延后到 bootReady 后的空闲阶段拉取，避免 25 个请求与 5 个核心 GLB 争抢启动带宽；
+  // 玩家提前点击开跑时 init() 仍会立即补拉，playVoice() 也会按需解码单条语音。
+  let voicePrefetchQueued = false;
+  const scheduleVoicePrefetch = () => {
+    if (voicePrefetchQueued || sys.voicesFetched) return;
+    voicePrefetchQueued = true;
+    const run = () => {
+      voicePrefetchQueued = false;
+      sys.prefetchVoices();
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
+    else setTimeout(run, 1200);
+  };
+  window.addEventListener('naiwa-boot-ready', () => setTimeout(scheduleVoicePrefetch, 200), { once: true });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => sys.bindVolumeWidgets(), { once: true });
   } else {

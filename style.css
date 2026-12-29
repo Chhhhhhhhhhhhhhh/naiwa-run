@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "ZCOOL KuaiLe";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("assets/fonts/zcool-kuaile-subset.woff2") format("woff2");
+}
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {

@@ -1,6 +1,6 @@
 {
   "name": "naiwa-run",
-  "version": "1.8.3",
+  "version": "1.9.0",
   "private": true,
   "description": "奶娃快跑 · 导演狂欢 3D 热梗跑酷（网页 / Windows / Android）",
   "main": "desktop/main.cjs",
@@ -39,6 +39,7 @@
     "files": [
       "index.html",
       "style.css",
+      "preload-glb.js",
       "boot.js",
       "game.js",
       "models.js",

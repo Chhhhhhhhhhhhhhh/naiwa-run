@@ -6,8 +6,10 @@
  *   node scripts/optimize-models.mjs [--root <dir>]   # dedup (accessors/textures) + quantize in place
  *   node scripts/optimize-models.mjs [--root <dir>] --check   # verify structure, extensions & embedded buffer
  *
- * Scope: only assets/street-kit.glb, assets/obstacle-kit.glb, assets/thanos-obstacle.glb.
- * Skinned character GLBs (naiwa-runner.glb, doubao-teacher.glb) are intentionally untouched.
+ * Scope: all 5 runtime GLBs, including the two skinned characters (naiwa-runner.glb, doubao-teacher.glb).
+ * Character quantization stores the original local-space POSITION bounds in scene extras.naiwaBounds;
+ * game.js riggedCharacter() uses them for height/ground fitting because normalized vertices live in
+ * dequantized units while GPU skinning reconstructs original-space geometry via adjusted bind matrices.
  * Uses only KHR_mesh_quantization (no Draco / Meshopt decoder, no WASM dependencies) and does not
  * merge/rename/re-parent nodes or merge meshes/materials.
  */
@@ -21,7 +23,8 @@ import { dedup, quantize } from '@gltf-transform/functions';
 
 const PROPERTY_TYPE = PropertyType; // core@4 exports `PropertyType` (no `PROPERTY_TYPE` alias)
 
-const TARGET_FILES = ['street-kit.glb', 'obstacle-kit.glb', 'thanos-obstacle.glb'];
+const CHARACTER_FILES = new Set(['naiwa-runner.glb', 'doubao-teacher.glb']);
+const TARGET_FILES = ['street-kit.glb', 'obstacle-kit.glb', 'thanos-obstacle.glb', 'doubao-teacher.glb', 'naiwa-runner.glb'];
 const QUANTIZATION_EXT = 'KHR_mesh_quantization';
 const FORBIDDEN_EXTENSIONS = ['EXT_meshopt_compression', 'KHR_draco_mesh_compression'];
 
@@ -278,23 +281,90 @@ function formatBytes(n) {
   return `${n.toLocaleString('en-US')} B (${(n / 1024 / 1024).toFixed(3)} MiB)`;
 }
 
+function computePositionBounds(doc) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const acc = prim.getAttribute('POSITION');
+      const arr = acc && acc.getArray();
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i += 3) {
+        for (let c = 0; c < 3; c++) {
+          const v = arr[i + c];
+          if (v < min[c]) min[c] = v;
+          if (v > max[c]) max[c] = v;
+        }
+      }
+    }
+  }
+  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) throw new Error('Cannot compute POSITION bounds');
+  return { min: min.map(v => Number(v.toFixed(6))), max: max.map(v => Number(v.toFixed(6))) };
+}
+
+function snapshotCharacterStructure(doc) {
+  const root = doc.getRoot();
+  const skins = root.listSkins().map(s => ({
+    joints: s.listJoints().map(j => j.getName()).join('|'),
+    ibm: s.getInverseBindMatrices() ? s.getInverseBindMatrices().getCount() : 0,
+  })).sort((a, b) => a.joints.localeCompare(b.joints));
+  const animations = root.listAnimations().map(a => ({
+    name: a.getName(),
+    channels: a.listChannels().map(c => (c.getTargetNode()?.getName() || '?') + ':' + c.getTargetPath()).sort(),
+    samplers: a.listSamplers().length,
+    keys: a.listSamplers().reduce((sum, s) => sum + (s.getInput()?.getCount() || 0), 0),
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  return { skins, animations };
+}
+
+function assertCharacterInvariants(before, after, stage) {
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    throw new Error(`[${stage}] skinned character skin/animation structure changed`);
+  }
+}
+
 async function compressFile(io, filePath, label) {
   const beforeBytes = fs.readFileSync(filePath);
   const beforeSize = beforeBytes.byteLength;
   const doc = await io.readBinary(beforeBytes);
+  const isCharacter = CHARACTER_FILES.has(path.basename(filePath));
+  if (isCharacter) {
+    const scene0 = doc.getRoot().listScenes()[0];
+    const existing = scene0 && scene0.getExtras();
+    if (existing && existing.naiwaBounds && Array.isArray(existing.naiwaBounds.min) && Array.isArray(existing.naiwaBounds.max)) {
+      console.log(`${label}: already quantized with scene extras.naiwaBounds — skipped`);
+      return;
+    }
+  }
   const before = snapshotStructure(doc);
+  const charBefore = isCharacter ? snapshotCharacterStructure(doc) : null;
+  const bounds = isCharacter ? computePositionBounds(doc) : null;
 
   await doc.transform(
     dedup({ propertyTypes: [PROPERTY_TYPE.ACCESSOR, PROPERTY_TYPE.TEXTURE] }),
     quantize({ ...QUANTIZE_OPTIONS }),
   );
+  if (isCharacter) {
+    const scene = doc.getRoot().listScenes()[0];
+    scene.setExtras({ ...(scene.getExtras() || {}), naiwaBounds: bounds });
+  }
 
   // Transform-time snapshot assertion before encoding.
   const transformed = snapshotStructure(doc);
   assertInvariants(before, transformed, `${label} post-transform`);
+  if (isCharacter) assertCharacterInvariants(charBefore, snapshotCharacterStructure(doc), `${label} post-transform`);
 
   const outBytes = await io.writeBinary(doc);
   const result = await verifyRoundTrip(io, outBytes, before, label, { requireQuantization: true });
+  if (isCharacter) {
+    const verifyDoc = await io.readBinary(outBytes);
+    assertCharacterInvariants(charBefore, snapshotCharacterStructure(verifyDoc), `${label} round-trip`);
+    const scene = verifyDoc.getRoot().listScenes()[0];
+    const savedBounds = scene && scene.getExtras() && scene.getExtras().naiwaBounds;
+    if (!savedBounds || JSON.stringify(savedBounds) !== JSON.stringify(bounds)) {
+      throw new Error(`${label}: scene extras.naiwaBounds not preserved through GLB round-trip`);
+    }
+  }
 
   // All invariants verified — safe to overwrite target file in place.
   fs.writeFileSync(filePath, outBytes);
@@ -320,6 +390,15 @@ async function checkFile(io, filePath, label) {
   const reload = await io.readBinary(fs.readFileSync(filePath));
   const reSnap = snapshotStructure(reload);
   assertInvariants(after, reSnap, `${label} --check disk reload`);
+  if (CHARACTER_FILES.has(path.basename(filePath))) {
+    const scene = reload.getRoot().listScenes()[0];
+    const b = scene && scene.getExtras() && scene.getExtras().naiwaBounds;
+    if (!b || !Array.isArray(b.min) || b.min.length !== 3 || !Array.isArray(b.max) || b.max.length !== 3) {
+      throw new Error(`${label}: missing scene extras.naiwaBounds (needed by riggedCharacter)`);
+    }
+    const cs = snapshotCharacterStructure(reload);
+    if (!cs.skins.length || !cs.animations.length) throw new Error(`${label}: character skin/animation structure missing`);
+  }
   console.log(
     `[--check OK] ${label}: ${size} bytes (${formatBytes(size)}) | nodes=${after.nodeCount} (names OK) ` +
     `meshes=${after.meshCount} (names OK) prims=${after.primCount} tris=${after.triangleCount} ` +
