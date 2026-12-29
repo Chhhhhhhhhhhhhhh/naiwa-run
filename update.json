@@ -1,36 +1,35 @@
 {
   "schema": 1,
-  "version": "1.9.1",
-  "versionCode": 1009001,
-  "tag": "v1.9.1",
-  "publishedAt": "2026-12-29T10:25:20.524Z",
+  "version": "1.9.2",
+  "versionCode": 1009002,
+  "tag": "v1.9.2",
+  "publishedAt": "2026-12-29T12:18:17.595Z",
   "minSupportedVersion": "1.0.0",
   "notes": [
-    "游戏本体玩法与数值零改动，本次只把官网从「信息很满的活动长页」收敛成「一屏看懂、两步下载」的单页下载站。",
-    "结构更简单：11 个大区块 → 6 个：首屏（标题 + 实机图 + Windows / Android / 网页三按钮）→ 4 条玩法亮点 → 3 张实机画面 → 下载卡片 → 最近 3 条更新记录 → 3 条常见问题。",
-    "更短更轻：桌面整页高度 8594 → 3206px（-63%），手机 16228 → 4956px（-69%）；index.html 52.5KB → 约 13KB，style.css 40.7KB → 约 10KB。",
-    "移除杂乱模块：二维码卡片、镜头轮播 Tab、技能长列表、时间线、里程碑墙、移动端抽屉导航、多列大页脚全部拿掉。",
-    "保留全部实时能力：双通道读取 update.json / releases.json，实时更新版本胶囊、下载按钮、安装包大小与 SHA-256 校验/复制；下载链接仍只指向 GitHub Releases 固定直链。",
-    "自托管字体：官网也改用 137KB 的 ZCOOL KuaiLe woff2 子集 + OFL 许可，移除 Google Fonts 外链，国内访问更稳。",
-    "website/tests/site-smoke.mjs 7 项全部通过（本地引用、OG/SEO、简洁结构约束、下载直链、app.js 安全 DOM 契约、数据 schema、字体许可）。",
-    "npm test 115 项全过；node scripts/sync-version.mjs --tag v1.9.1 --check 通过。"
+    "针对「游戏很卡」的专项优化，玩法数值、赛道随机数顺序、碰撞判定与同种子路线完全不变：",
+    "启动快 28%：摄影棚环境光由 PMREMGenerator.fromScene（6 面渲染 + 卷积模糊 + 同步编译多套 Shader）改为 6×32² 程序化 CubeTexture，消除 914ms 的 PMREM 编译长任务；冷启",
+    "弱机秒级自动降档：自动画质新增绝对帧预算（60fps 16.8ms / 30fps 33.4ms），开局即慢的设备不再把慢速当成基线，首个 1.2s 窗口就降分辨率/降档；严重超时跳过长冷却。",
+    "弱 GPU 开局直选流畅档：识别 Intel HD/UHD、Mali-G3x/4x/G50–G52、Adreno 3xx/4xx/5xx、PowerVR 等弱集成/移动 GPU。",
+    "4K 像素比下限 0.6 → 0.5：标准/流畅档严格尊重 2.2 / 2.08 MP 预算，自动动态缩放在 4K 也能真正生效（内部像素最高减少 30%）。",
+    "回归实测：run_1600m_natural 标准档 P95 56.8ms → 22.4ms；9 项性能硬卡点、117 项 Node 单测、6 组 Playwright 浏览器实测与全平台契约测试全部通过。",
+    "网页试玩 · 官方网站 · 完整变更见 CHANGELOG.md"
   ],
-  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.1",
+  "releaseUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.2",
   "web": {
-    "version": "1.9.1",
+    "version": "1.9.2",
     "url": "https://chhhhhhhhhhhhhhh.github.io/naiwa-run/"
   },
   "windows": {
     "fileName": "NaiwaRun-Setup.exe",
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun-Setup.exe",
-    "sha256": "751ead952a530f46bf08ac5e966b8e3945038462db8ece3d09b527af49b2d647",
-    "size": 124041131
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/NaiwaRun-Setup.exe",
+    "sha256": "c7a9b5e9140e37841a151e013778cb7508e053d0316b32b0852f4a637f9c643c",
+    "size": 124043895
   },
   "android": {
     "fileName": "NaiwaRun.apk",
-    "versionCode": 1009001,
-    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun.apk",
-    "sha256": "71022b3a922b707abf7527f3e3b9692ddd31b594a2c5c58604e131ab20d39d80",
-    "size": 6697609
+    "versionCode": 1009002,
+    "url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/NaiwaRun.apk",
+    "sha256": "5651c6251a2075137a806e609bbf02611daf16a28eb3d68ddd36e45b148110e8",
+    "size": 6699253
   }
 }
