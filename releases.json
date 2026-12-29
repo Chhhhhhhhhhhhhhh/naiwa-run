@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-29T10:25:36.188Z",
+  "updatedAt": "2026-12-29T12:18:33.445Z",
   "releases": [
+    {
+      "tag": "v1.9.2",
+      "name": "奶娃快跑 v1.9.2 · 启动提速与弱机自适应",
+      "publishedAt": "2026-12-29T12:18:30Z",
+      "body": "⚡ 奶娃快跑 v1.9.2 · 启动提速与弱机自适应\n\n针对「游戏很卡」的专项优化，玩法数值、赛道随机数顺序、碰撞判定与同种子路线完全不变：\n\n- 启动快 28%：摄影棚环境光由 PMREMGenerator.fromScene（6 面渲染 + 卷积模糊 + 同步编译多套 Shader）改为 6×32² 程序化 CubeTexture，消除 914ms 的 PMREM 编译长任务；冷启动 bootReady 13.8s → 9.9s，最长单任务 3964ms → 1568ms。\n- 弱机秒级自动降档：自动画质新增绝对帧预算（60fps 16.8ms / 30fps 33.4ms），开局即慢的设备不再把慢速当成基线，首个 1.2s 窗口就降分辨率/降档；严重超时跳过长冷却。\n- 弱 GPU 开局直选流畅档：识别 Intel HD/UHD、Mali-G3x/4x/G50–G52、Adreno 3xx/4xx/5xx、PowerVR 等弱集成/移动 GPU。\n- 4K 像素比下限 0.6 → 0.5：标准/流畅档严格尊重 2.2 / 2.08 MP 预算，自动动态缩放在 4K 也能真正生效（内部像素最高减少 30%）。\n\n回归实测：run_1600m_natural 标准档 P95 56.8ms → 22.4ms；9 项性能硬卡点、117 项 Node 单测、6 组 Playwright 浏览器实测与全平台契约测试全部通过。\n\n网页试玩 · 官方网站 · 完整变更见 CHANGELOG.md\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.3 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.4 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：c7a9b5e9140e37841a151e013778cb7508e053d0316b32b0852f4a637f9c643c  \nSHA-256（Android）：5651c6251a2075137a806e609bbf02611daf16a28eb3d68ddd36e45b148110e8\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.2",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.2",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 124043895,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 131103,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6699253,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2062,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.2/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.9.1",
       "name": "奶娃快跑 v1.9.1 · 官网精简改版",
@@ -328,14 +367,6 @@
       "publishedAt": "2026-11-19T14:51:35Z",
       "body": "这次更新加入了新的角色动画、整套 Blender 街景和更丰富的车顶路线，适合用键盘或手机触屏试玩。\n\nGitHub Pages 镜像\n\n跑酷与障碍\n\n- 开局第 26 米加入三车连跳路线。后续轮换 7 种车队组合，包括同车道直跳、换道连跳和错位并排。车顶箭头指引起跳，奶瓶沿斜坡、车顶和落点排列，每组车队也有地面通道。\n- 修复了货车过早消失、从斜坡上车或跳到下一辆车时碰撞误判的问题。下键滑铲更快进入奶蛋动作。\n- 护盾和冲刺可以把全部 10 种障碍撞飞，触发「肘开！」和空中的十字闪光。护盾每次抵挡消耗一层。\n- 原鲸娘障碍替换为 Blender 制作的 Q 版灭霸。早八闹钟增加黄黑警示底座和「跳过闹钟」提示。\n- 相信光盾、奥利给冲刺、磁吸奶瓶和篮球统一使用半透明光柱和地面光圈。\n- 400 米后提速稍快，极速提高到 40 m/s。\n\n角色、场景与加载\n\n- 奶娃和豆包老师改用可动的 GLB 骨骼模型。豆包追逐时会沿奶娃经过的车道和斜坡前进。\n- 两位角色随街景的日光和天光受光，脚下阴影贴合道路、斜坡和车顶。\n- 大学城、奶昔商业街、躺平公园加入新的建筑、树木、公交站和街道摆设。车道分隔改用柔和的米白实线。\n- 菜单先显示，角色和街景随后异步加载。重复街景共享模型，远景使用减面版本，手机端会调整渲染分辨率。\n\n操作\n\n电脑用左右键换道、上键或空格跳跃、下键滑铲。手机在游戏画面左右滑换道、上滑跳跃、下滑滑铲。",
       "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.1.0",
-      "assets": []
-    },
-    {
-      "tag": "v1.0",
-      "name": "Release 1.0",
-      "publishedAt": "2026-11-18T13:57:56Z",
-      "body": "1. 增加豆包老师追奶蛙\n2. 更换奶蛙形象\n3. 将金币建模直接换成奶瓶建模\n4. 将某个障碍物换成鲸娘\n5. 公路的分割线从虚线换成实线\n\n目前发现的问题：\n1. 流畅度不佳\n2. 在游戏后期游戏速度似乎加速了，但是相应的障碍物距离变远了，游戏貌似变简单了\n3. 豆包和奶蛙的入场动画未做\n4. 公路在玩家视角内的视觉问题",
-      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.0",
       "assets": []
     }
   ]
