@@ -3,7 +3,7 @@
   'use strict';
 
   function versionCodeFrom(v) {
-    const parts = String(v || '1.9.1').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+    const parts = String(v || '1.9.2').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
     return (parts[0] || 0) * 1000000 + (parts[1] || 0) * 1000 + (parts[2] || 0);
   }
 

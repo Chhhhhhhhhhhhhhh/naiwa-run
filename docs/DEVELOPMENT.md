@@ -33,8 +33,8 @@ npm test                       # 115 项 Node 单测 + 桌面/存档/安全/更�
 node mobile-plugin/test-contract.mjs     # Android 原生插件契约测试
 node --test website/tests/site-smoke.mjs # 官网静态/契约测试（7 项；CI verify 同样执行）
 node scripts/run-browser-tests.mjs       # Playwright：导演 40 项 + 网页更新 8 项 + 触屏手势 5 项 + 稳定性回归 6 组 + 模型自愈 4 项 + v1.9.0 性能 8 组
-npm run sync:version -- --tag v1.9.1     # 同步 package.json / version.json / version.js
-node scripts/sync-version.mjs --tag v1.9.1 --check   # 校验版本文件一致（CI 必过项；?v= 需同步手动更新）
+npm run sync:version -- --tag v1.9.2     # 同步 package.json / version.json / version.js
+node scripts/sync-version.mjs --tag v1.9.2 --check   # 校验版本文件一致（CI 必过项；?v= 需同步手动更新）
 node scripts/optimize-models.mjs --check # 校验已提交的量化压缩 GLB（--check 不改动文件）
 node scripts/optimize-models.mjs         # 从原始 GLB 重新执行 dedup+quantize 压缩
 node scripts/benchmark-perf.mjs --with-v170-replay   # 独立性能基准 + 13 项硬卡点（自动从 git archive 解包 v1.7.0 对比）
@@ -61,12 +61,12 @@ game.js           状态机、相位网格限帧/弹窗休眠主循环、物理�
 shop.js           奶瓶商店（购买/升级、消耗品携带、装扮特权数据与 3D 试衣间交互）
 achievements.js   60 项热梗成就、10 阶段位、图鉴与浮动解锁队列
 audio.js          WebAudio 合成音效、BGM 调度、语音解码播放与多控件音量同步
-models.js         程序化模型、GLB 量化反量化烘焙与共享材质合并、街景/建筑/树影 InstancedMesh 合批、非枚举克隆引用重绑、懒分配后处理与天气/树林实例化
+models.js         程序化模型、程序化 CubeTexture 摄影棚环境光、GLB 量化反量化烘焙与共享材质合并、街景/建筑/树影 InstancedMesh 合批、非枚举克隆引用重绑、懒分配后处理与天气/树林实例化
 home-stage.js     首页动态舞台与商店 3D 试衣间镜头系统
 style.css         视觉样式、动画、海报弹窗与全尺寸移动端适配
 director-core.js  v1.7.0 导演玩法纯函数核心（事件调度/6事件晶格/技能/祝福/每日任务，零 DOM 依赖）
 track-safety.js   v1.7.0 铁箱可达性时间分层 BFS 与四层安全走廊过滤
-perf-policy.js    v1.8.0 画质四档预设表、像素预算内部分辨率公式、初始档位选择与自动升降质纯函数控制器（UMD）
+perf-policy.js    v1.8.0 画质四档预设表、像素预算内部分辨率公式、初始档位选择（含弱 GPU 识别）与自动升降质纯函数控制器（UMD，v1.9.2 新增绝对帧预算）
 save-system.js    v1.7.0 版本化存档码(NW2)/校验/事务导入导出/撤销/备份自愈
 director.js       v1.7.0 导演玩法桥接层（DOM/抽卡弹层/影子模型/查岗立牌/设置与存档迁移 UI）
 platform.js       v1.7.0+ 跨平台桥（Web / Electron / Capacitor Android、震动与 AppInfo）

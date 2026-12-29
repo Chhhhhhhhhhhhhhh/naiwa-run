@@ -4905,7 +4905,7 @@ function resize() {
     const cap = tierCfg ? (handheld ? tierCfg.pixelCapMobile : tierCfg.pixelCapDesktop) : 1.5;
     const maxMP = tierCfg ? (handheld ? tierCfg.maxMPMobile : tierCfg.maxMPDesktop) : 2.2;
     const basePR = Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(maxMP / (w * h)));
-    pixelRatio = Math.max(0.6, basePR * dynPixelScale);
+    pixelRatio = Math.max(0.5, basePR * dynPixelScale);
   }
   const prChanged = Math.abs(pixelRatio - lastAppliedPR) > 1e-4;
   if (prChanged) { renderer.setPixelRatio(pixelRatio); lastAppliedPR = pixelRatio; }
@@ -5102,8 +5102,11 @@ function loop(now) {
       const p90Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
       const avgMs = autoWinMs / sorted.length;
       const targetFps = targetFpsMode === '30' ? 30 : 60;
+      // 绝对帧预算：60fps 目标以 16.8ms 为上限（兼容 60Hz 垂直同步抖动），30fps 省电档以 33.4ms 为上限。
+      // 防止首帧就慢的设备把慢速当成自己的正常基线，导致自动画质永不降档。
+      const budgetMs = targetFpsMode === '30' ? 33.4 : 16.8;
       const res = PerfPolicy.stepAutoControl(autoState, {
-        medianMs, avgMs, p90Ms, windowMs: autoWinMs, targetFps,
+        medianMs, avgMs, p90Ms, windowMs: autoWinMs, targetFps, budgetMs,
         forceBaselineReset: autoBaselineDirty,
       });
       autoBaselineDirty = false;
@@ -5297,7 +5300,7 @@ if (typeof DirectorSys !== 'undefined') {
 }
 window.NaiwaGameBridge = {
   getState: () => G.state,
-  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.1',
+  getVersion: () => (typeof window !== 'undefined' && window.NAIWA_VERSION) || '1.9.2',
   isBlockingModalOpen: () => (typeof DirectorSys !== 'undefined') && (DirectorSys.isDraftOpen() || DirectorSys.isModalOpen()),
   flushSave: flushAllSaves,
 };

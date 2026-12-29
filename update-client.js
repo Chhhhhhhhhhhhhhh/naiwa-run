@@ -124,7 +124,7 @@
     const doc = document;
     const el = id => doc.getElementById(id);
     const plat = window.NaiwaPlatform?.kind ? window.NaiwaPlatform.kind() : (window.NaiwaDesktop ? 'desktop' : 'web');
-    const appInfo = { versionName: window.NAIWA_VERSION || '1.9.1', versionCode: window.NAIWA_VERSION_CODE || versionCodeFromSemver(window.NAIWA_VERSION || '1.9.1') };
+    const appInfo = { versionName: window.NAIWA_VERSION || '1.9.2', versionCode: window.NAIWA_VERSION_CODE || versionCodeFromSemver(window.NAIWA_VERSION || '1.9.2') };
 
     const state = {
       platform: plat,

@@ -38,6 +38,77 @@ const Models = (() => {
   let studioEnvTex = null;
   let studioEnvRT = null;
 
+  // 程序化摄影棚立方体环境贴图：直接生成 6 张 32×32 数据面（晴空 + 暖金柔光箱 + 冰蓝轮廓反光板 + 暖地反弹）。
+  // 相比 PMREMGenerator.fromScene 省去 6 面场景渲染、卷积模糊与 ~1.1s 同步 Shader 编译（旧版启动最大 914ms 单任务），
+  // three r128 的 MeshStandardMaterial 支持 ENVMAP_TYPE_CUBE + 粗糙度 MIP 采样，视觉质感接近且零 GPU 编译开销。
+  function makeStudioCubeEnv() {
+    const SIZE = 32;
+    const smooth = (a, b, x) => {
+      const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const mix3 = (a, b, t) => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+    const sky = [0x52 / 255, 0x88 / 255, 0xb4 / 255];
+    const cream = [0xff / 255, 0xf8 / 255, 0xe6 / 255];
+    const ground = [0xd9 / 255, 0xc2 / 255, 0x98 / 255];
+    const gold = [0xff / 255, 0xe2 / 255, 0x9a / 255];
+    const ice = [0x9c / 255, 0xee / 255, 0xff / 255];
+    const norm = v => {
+      const l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
+    const sun = norm([9, 5, 7]);
+    const rim = norm([-9, 4, -7]);
+    // WebGL 立方体贴图面序：+X, -X, +Y, -Y, +Z, -Z
+    const faceDir = (f, u, v) => {
+      const s = u * 2 - 1, t = v * 2 - 1;
+      if (f === 0) return [1, -t, -s];
+      if (f === 1) return [-1, -t, s];
+      if (f === 2) return [s, 1, t];
+      if (f === 3) return [s, -1, -t];
+      if (f === 4) return [s, -t, 1];
+      return [-s, -t, -1];
+    };
+    const faces = [];
+    for (let f = 0; f < 6; f++) {
+      const data = new Uint8Array(SIZE * SIZE * 4);
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const d = faceDir(f, (x + 0.5) / SIZE, (y + 0.5) / SIZE);
+          let c = d[1] >= 0
+            ? mix3(sky, cream, smooth(0.05, 0.9, d[1]))
+            : mix3(sky, ground, smooth(0.02, 0.65, -d[1]));
+          const sunAmt = smooth(0.68, 0.96, d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]) * 0.85;
+          const rimAmt = smooth(0.72, 0.97, d[0] * rim[0] + d[1] * rim[1] + d[2] * rim[2]) * 0.75;
+          if (sunAmt > 0) c = mix3(c, gold, sunAmt);
+          if (rimAmt > 0) c = mix3(c, ice, rimAmt);
+          const o = (y * SIZE + x) * 4;
+          data[o] = Math.round(Math.min(1, c[0]) * 255);
+          data[o + 1] = Math.round(Math.min(1, c[1]) * 255);
+          data[o + 2] = Math.round(Math.min(1, c[2]) * 255);
+          data[o + 3] = 255;
+        }
+      }
+      const faceTex = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
+      faceTex.minFilter = THREE.LinearMipmapLinearFilter;
+      faceTex.magFilter = THREE.LinearFilter;
+      faceTex.generateMipmaps = true;
+      faceTex.needsUpdate = true;
+      faces.push(faceTex);
+    }
+    const cube = new THREE.CubeTexture(faces);
+    cube.minFilter = THREE.LinearMipmapLinearFilter;
+    cube.magFilter = THREE.LinearFilter;
+    cube.generateMipmaps = true;
+    cube.encoding = THREE.sRGBEncoding;
+    cube.needsUpdate = true;
+    return cube;
+  }
+
   // three r128 的 Object3D.copy() 会对 userData 执行 JSON.parse(JSON.stringify(...))：
   // 若 userData 里直接存 Object3D/Material/子节点数组，会在每次 clone() 时触发整棵子树与贴图的 toJSON → canvas.toDataURL()
   // （冷启动与运行时都会卡出数百毫秒~秒级长任务），且克隆出来的 userData 引用退化成无效的普通 JSON 对象。
@@ -109,52 +180,9 @@ const Models = (() => {
     duskGlowUniform.value = THREE.MathUtils.clamp(v, 0, 1);
   }
   function initStudioEnv(renderer) {
-    if (studioEnvTex || !renderer || typeof THREE.PMREMGenerator !== 'function') return studioEnvTex;
+    if (studioEnvTex) return studioEnvTex;
     try {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      pmrem.compileEquirectangularShader();
-      const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0x5288b4);
-      // 程序化摄影棚柔光穹顶：上方晴空天光 + 暖金主柔光箱 + 冰蓝轮廓反光板 + 暖地反弹
-      const topBox = new THREE.Mesh(
-        new THREE.PlaneGeometry(18, 18),
-        new THREE.MeshBasicMaterial({ color: 0xfff8e6, side: THREE.DoubleSide })
-      );
-      topBox.position.set(0, 9, 0);
-      topBox.rotation.x = Math.PI / 2;
-      envScene.add(topBox);
-
-      const sunPanel = new THREE.Mesh(
-        new THREE.PlaneGeometry(12, 9),
-        new THREE.MeshBasicMaterial({ color: 0xffe29a, side: THREE.DoubleSide })
-      );
-      sunPanel.position.set(9, 5, 7);
-      sunPanel.lookAt(0, 0, 0);
-      envScene.add(sunPanel);
-
-      const rimPanel = new THREE.Mesh(
-        new THREE.PlaneGeometry(11, 8),
-        new THREE.MeshBasicMaterial({ color: 0x9ceeff, side: THREE.DoubleSide })
-      );
-      rimPanel.position.set(-9, 4, -7);
-      rimPanel.lookAt(0, 0, 0);
-      envScene.add(rimPanel);
-
-      const floorBounce = new THREE.Mesh(
-        new THREE.PlaneGeometry(24, 24),
-        new THREE.MeshBasicMaterial({ color: 0xd9c298, side: THREE.DoubleSide })
-      );
-      floorBounce.position.set(0, -8, 0);
-      floorBounce.rotation.x = -Math.PI / 2;
-      envScene.add(floorBounce);
-
-      const rt = pmrem.fromScene(envScene, 0.04);
-      studioEnvRT = rt;
-      studioEnvTex = rt.texture;
-      envScene.traverse(n => {
-        if (n.isMesh) { n.geometry.dispose(); n.material.dispose(); }
-      });
-      pmrem.dispose();
+      studioEnvTex = makeStudioCubeEnv();
     } catch (e) {
       studioEnvTex = null;
     }
@@ -164,7 +192,13 @@ const Models = (() => {
   function refreshStudioEnv(renderer, rootObjects = []) {
     if (studioEnvRT) { try { studioEnvRT.dispose(); } catch (e) {} }
     studioEnvRT = null;
-    studioEnvTex = null;
+    if (studioEnvTex) {
+      try {
+        if (Array.isArray(studioEnvTex.image)) for (const face of studioEnvTex.image) face.dispose?.();
+        studioEnvTex.dispose();
+      } catch (e) {}
+      studioEnvTex = null;
+    }
     const next = initStudioEnv(renderer);
     for (const root of rootObjects) {
       if (!root || !root.traverse) continue;

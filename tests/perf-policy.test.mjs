@@ -266,6 +266,13 @@ test('computePixelRatio: 1440p high exceeds old 0.75 floor, 4K high honors 3.4MP
   // Even with dynamic scale applied on 4K high, internal pixels stay within budget.
   const r4kDyn = computePixelRatio({ width: 3840, height: 2160, dpr: 1, coarse: false, preset: 'high', dynScale: 0.8 });
   assert.ok(r4kDyn.internalWidth * r4kDyn.internalHeight <= 3400000);
+  // 4K 标准/流畅档也须尊重各自 MP 预算，且自动动态缩放能真正降分辨率（0.5 下限而非 0.6）
+  for (const [preset, limit] of [['standard', 2200000], ['lite', 2080000]]) {
+    const r = computePixelRatio({ width: 3840, height: 2160, dpr: 1, coarse: false, preset });
+    assert.ok(r.internalWidth * r.internalHeight <= limit, `4K ${preset} must honor ${limit} MP budget`);
+    const rDyn = computePixelRatio({ width: 3840, height: 2160, dpr: 1, coarse: false, preset, dynScale: 0.8 });
+    assert.ok(rDyn.pixelRatio < r.pixelRatio, `4K ${preset} dynScale must actually reduce resolution`);
+  }
 });
 
 test('computePixelRatio: Windows 150% scaling (DPR 1.5) at 1080p improves above 1.0 on high & standard', () => {
@@ -313,7 +320,7 @@ test('computePixelRatio: dynScale clamps to tier minDynScale and never exceeds p
       const rawDs = Number.isNaN(dynScale) || dynScale === 0 ? 1 : dynScale;
       const expectedDs = Math.min(1, Math.max(cfg.minDynScale, rawDs));
       assert.ok(r.pixelRatio <= base.basePixelRatio + 1e-12, `${preset} dynScale ${dynScale} never exceeds prBase`);
-      approx(r.pixelRatio, Math.max(0.6, base.basePixelRatio * expectedDs));
+      approx(r.pixelRatio, Math.max(0.5, base.basePixelRatio * expectedDs));
       approx(r.basePixelRatio, base.basePixelRatio);
     }
   }
@@ -335,7 +342,7 @@ test('computePixelRatio: non-finite / boundary inputs stay finite and safe', () 
   ];
   for (const input of cases) {
     const r = computePixelRatio(input);
-    assert.ok(Number.isFinite(r.pixelRatio) && r.pixelRatio >= 0.6, `finite pixelRatio for ${JSON.stringify(input)}`);
+    assert.ok(Number.isFinite(r.pixelRatio) && r.pixelRatio >= 0.5, `finite pixelRatio for ${JSON.stringify(input)}`);
     assert.ok(Number.isFinite(r.basePixelRatio) && r.basePixelRatio >= 0, 'finite basePixelRatio');
     assert.ok(Number.isInteger(r.internalWidth) && r.internalWidth >= 0, 'finite integer internalWidth');
     assert.ok(Number.isInteger(r.internalHeight) && r.internalHeight >= 0, 'finite integer internalHeight');
@@ -344,7 +351,7 @@ test('computePixelRatio: non-finite / boundary inputs stay finite and safe', () 
   // Exact spec formula checks for 0 and negative dpr/dynScale fallback semantics.
   const negDpr = computePixelRatio({ width: 1, height: 1, dpr: -5, dynScale: 1, preset: 'high' });
   assert.equal(negDpr.basePixelRatio, 0.5);
-  assert.equal(negDpr.pixelRatio, 0.6, '0.6 final pixelRatio floor applies');
+  assert.equal(negDpr.pixelRatio, 0.5, '0.5 final pixelRatio floor applies');
 });
 
 test('chooseInitialAutoTier: software renderer, low-end memory/cores, and default rules', () => {
@@ -779,4 +786,51 @@ test('robustness: non-finite/invalid samples return unchanged values with change
   const fromNothing = stepAutoControl(undefined, { medianMs: 16.7, avgMs: 16.8, windowMs: 1000 });
   assert.equal(fromNothing.changed, false);
   assert.equal(typeof fromNothing.state.baselineMs, 'number');
+});
+
+test('budgetMs: slow first window cannot become baseline, severe over-budget downgrades immediately', () => {
+  // 首帧就 45ms/帧（约 22fps）时，旧版相对基线会把 45ms 当正常而永不降档；
+  // 传入绝对预算 16.8ms 后，基线被钳制到预算，并在首个窗口立即降分辨率。
+  const first = stepAutoControl(createAutoState({ startTier: 'standard', maxTier: 'high' }), {
+    medianMs: 45, avgMs: 48, p90Ms: 55, windowMs: 1200, targetFps: 60, budgetMs: 16.8,
+  });
+  assert.equal(first.changed, true);
+  assert.equal(first.changedKind, 'scale');
+  assert.ok(first.state.scale < 1, 'scale dropped on first slow window');
+  assert.ok(first.state.baselineMs <= 16.8 + 1e-9, 'baseline capped by absolute budget');
+
+  // 30fps 省电锁帧下 33.3ms 属正常，不应被 16.8ms 预算误判为掉帧
+  const s30 = createAutoState({ startTier: 'standard', maxTier: 'high' });
+  const r30 = stepAutoControl(s30, {
+    medianMs: 33.3, avgMs: 33.5, p90Ms: 34, windowMs: 1200, targetFps: 30, budgetMs: 33.4,
+  });
+  assert.equal(r30.changed, false, '33.3ms frames are normal under 30fps budget');
+  assert.ok(r30.state.baselineMs <= 33.4 + 1e-9);
+
+  // 分辨率已到底时，严重超时直接降档且冷却明显缩短
+  const floorState = {
+    ...createAutoState({ startTier: 'standard', maxTier: 'high' }),
+    scale: 0.78, baselineMs: 16.8, cooldownMs: 0,
+  };
+  const dropped = stepAutoControl(floorState, {
+    medianMs: 50, avgMs: 52, p90Ms: 60, windowMs: 1200, targetFps: 60, budgetMs: 16.8,
+  });
+  assert.equal(dropped.changedKind, 'tier');
+  assert.equal(dropped.state.tier, 'lite');
+  assert.ok(dropped.state.cooldownMs <= 1800);
+});
+
+test('chooseInitialAutoTier: weak integrated/mobile GPU starts at lite even with plenty of RAM/cores', () => {
+  for (const rendererName of [
+    'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0)',
+    'ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11)',
+    'ANGLE (ARM, Mali-G52, OpenGL ES 3.2)',
+    'ANGLE (Qualcomm, Adreno (TM) 512, OpenGL ES 3.2)',
+  ]) {
+    assert.deepEqual(
+      chooseInitialAutoTier({ deviceMemory: 8, hardwareConcurrency: 8, rendererName }),
+      { startTier: 'lite', maxTier: 'standard' },
+      rendererName,
+    );
+  }
 });
