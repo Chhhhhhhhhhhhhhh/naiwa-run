@@ -1,6 +1,45 @@
 {
-  "updatedAt": "2026-12-29T09:12:57.187Z",
+  "updatedAt": "2026-12-29T10:25:36.188Z",
   "releases": [
+    {
+      "tag": "v1.9.1",
+      "name": "奶娃快跑 v1.9.1 · 官网精简改版",
+      "publishedAt": "2026-12-29T10:25:33Z",
+      "body": "🧹 奶娃快跑 v1.9.1 · 官网精简改版\n\n游戏本体玩法与数值零改动，本次只把官网从「信息很满的活动长页」收敛成「一屏看懂、两步下载」的单页下载站。\n\n官网改版\n- 结构更简单：11 个大区块 → 6 个：首屏（标题 + 实机图 + Windows / Android / 网页三按钮）→ 4 条玩法亮点 → 3 张实机画面 → 下载卡片 → 最近 3 条更新记录 → 3 条常见问题。\n- 更短更轻：桌面整页高度 8594 → 3206px（-63%），手机 16228 → 4956px（-69%）；index.html 52.5KB → 约 13KB，style.css 40.7KB → 约 10KB。\n- 移除杂乱模块：二维码卡片、镜头轮播 Tab、技能长列表、时间线、里程碑墙、移动端抽屉导航、多列大页脚全部拿掉。\n- 保留全部实时能力：双通道读取 update.json / releases.json，实时更新版本胶囊、下载按钮、安装包大小与 SHA-256 校验/复制；下载链接仍只指向 GitHub Releases 固定直链。\n- 自托管字体：官网也改用 137KB 的 ZCOOL KuaiLe woff2 子集 + OFL 许可，移除 Google Fonts 外链，国内访问更稳。\n\n验证\n- website/tests/site-smoke.mjs 7 项全部通过（本地引用、OG/SEO、简洁结构约束、下载直链、app.js 安全 DOM 契约、数据 schema、字体许可）。\n- npm test 115 项全过；node scripts/sync-version.mjs --tag v1.9.1 --check 通过。\n\n链接\n- 官网：https://waitaoxiao985.github.io/naiwa-run-official/\n- 在线试玩：https://chhhhhhhhhhhhhhh.github.io/naiwa-run/\n\n---\n\n📦 安装包一键下载（已支持游戏内自动更新）\n\n- 💻 Windows 10/11 64位安装包：下载 NaiwaRun-Setup.exe（约 118.3 MB）\n- 🤖 Android 安装包：下载 NaiwaRun.apk（约 6.4 MB，Android 8.0+）\n- 🌐 在线网页版（免安装）：立即开跑\n- 🏠 游戏官网：https://waitaoxiao985.github.io/naiwa-run-official/\n\n> Windows 首次运行：安装包未购买商业代码签名证书，若出现蓝色 SmartScreen 提示，点击「更多信息」→「仍要运行」即可。安装后游戏会在后台自动检查并下载后续更新，一键重启安装。\n>\n> Android 安装与升级：首次安装请在系统提示中允许“安装未知应用”；后续新版本可直接在应用内下载校验并通过系统安装器覆盖升级（请勿先卸载旧版，卸载会清空本地存档）。安装前应用会自动核对 SHA-256、包名与签名证书指纹。\n\nSHA-256（Windows）：751ead952a530f46bf08ac5e966b8e3945038462db8ece3d09b527af49b2d647  \nSHA-256（Android）：71022b3a922b707abf7527f3e3b9692ddd31b594a2c5c58604e131ab20d39d80\n\nRelease 页面：https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.1",
+      "htmlUrl": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/tag/v1.9.1",
+      "assets": [
+        {
+          "name": "latest.yml",
+          "size": 333,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/latest.yml"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe",
+          "size": 124041131,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun-Setup.exe"
+        },
+        {
+          "name": "NaiwaRun-Setup.exe.blockmap",
+          "size": 131085,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun-Setup.exe.blockmap"
+        },
+        {
+          "name": "NaiwaRun.apk",
+          "size": 6697609,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/NaiwaRun.apk"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 164,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/SHA256SUMS.txt"
+        },
+        {
+          "name": "update.json",
+          "size": 2283,
+          "browser_download_url": "https://github.com/Chhhhhhhhhhhhhhh/naiwa-run/releases/download/v1.9.1/update.json"
+        }
+      ]
+    },
     {
       "tag": "v1.9.0",
       "name": "奶娃快跑 v1.9.0 · 全链路性能强化版（弹窗休眠/街景实例化/角色量化/自托管字体）",
